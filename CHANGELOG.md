@@ -21,6 +21,14 @@
   its memory charged (and, inside a call, the fuel of copying it). A fresh state with a
   2,000-line prelude starts ~19x faster (`examples/precompiled.rs`). There is no way to
   make a chunk from bytes, and `load` still refuses binary chunks.
+- Async host functions: `Lua::create_async_function` / `register_async` return a future
+  and suspend the script's call until it is ready; `Lua::call_async` runs a script as a
+  runtime-agnostic `CallFuture`. Suspending costs no fuel and is invisible to the script
+  (same results and fuel as a plain host function). Thousands of states can share one
+  executor thread. Inside coroutines, metamethods and library callbacks a call cannot
+  suspend: "attempt to yield across a C-call boundary" (see `docs/known-issues.md`).
+- `Lua::cancel_call` and `Lua::call_pending` are stable (they were behind
+  `unstable-resumable`) and cover suspended calls too.
 
 ## [0.1.2] - 2026-11-25
 

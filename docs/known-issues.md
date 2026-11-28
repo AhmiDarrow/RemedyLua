@@ -35,6 +35,16 @@ Compare collector changes over at least 8,000 calls as well as the initial
 inserts completed. Earlier reclamation alone shortened the first stall in a
 prototype but increased the longest stall over the longer run.
 
+## Async host functions inside coroutines
+
+A call from `Lua::call_async` cannot suspend inside a coroutine: coroutines are resumed
+through Rust, so an async host function called there raises "attempt to yield across a
+C-call boundary" (caught by `coroutine.resume` as its error), as one called from a
+metamethod or a library callback does. Nothing is left pending and the state goes on.
+Calling the async function outside the coroutine and passing the value in works (yielding
+the coroutine around it is fine). Lifting this needs coroutines resumed without Rust
+recursion.
+
 ## Workarounds for hosts
 
 - Give a state memory headroom above its scripts' working set, or larger calls, to avoid
