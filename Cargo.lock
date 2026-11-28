@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-lua"
-version = "0.1.2"
+version = "0.3.0"
 dependencies = [
  "remedy-lua-oracle",
  "serde",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-lua-oracle"
-version = "0.1.2"
+version = "0.3.0"
 dependencies = [
  "cc",
 ]

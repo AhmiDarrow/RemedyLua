@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - Typed host functions: `Lua::create_typed`, `create_typed_mut`, `register_typed` and
@@ -29,6 +31,22 @@
   suspend: "attempt to yield across a C-call boundary" (see `docs/known-issues.md`).
 - `Lua::cancel_call` and `Lua::call_pending` are stable (they were behind
   `unstable-resumable`) and cover suspended calls too.
+
+### Fixed
+
+- Deeply nested host calls (Lua calling Rust calling Lua...) use about 30% less native
+  stack per level on Windows: 126 levels fit the default 512 KiB `stack_bytes` in release
+  builds (was 89), so the documented depth of 90 holds on every platform.
+- `Lua::memory_used` and the internal pool accounts saturate instead of wrapping around
+  in release builds.
+- `io.open` collects and retries once at the memory cap before failing, like every other
+  allocation.
+
+### Performance
+
+- Against 0.1.2 on the 21 benchmarks (instruction counts, `codegen-units=1`): mean +0.27%;
+  `coroutines` +2.2%, mostly from the native-stack fix above; every other benchmark under
+  +0.8%.
 
 ## [0.1.2] - 2026-11-25
 

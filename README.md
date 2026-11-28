@@ -47,7 +47,7 @@ Add it from crates.io:
 
 ```toml
 [dependencies]
-remedy-lua = "0.1"
+remedy-lua = "0.3"
 ```
 
 ```rust
@@ -102,12 +102,13 @@ churn), with full metering on. Per-benchmark numbers and methodology are in
 
 ## Status
 
-Version **0.1.2**: near release, and ready for general testing. The language, standard
-library, limits and host API are feature-complete and tested against C Lua 5.4.7, including
-differential fuzzing. A few known limitations around collector fuel under very tight
-budgets are listed in [`docs/known-issues.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/docs/known-issues.md). The resumable host
-call API (`unstable-resumable` feature) is not yet stable. Feedback and bug reports are
-welcome.
+Version **0.3.0**: ready for general testing. The language, standard library, limits and
+host API are feature-complete and tested against C Lua 5.4.7, including differential
+fuzzing. 0.3.0 adds typed host functions, an optional `serde` feature for `Data`,
+host-compiled chunks, and async host functions that let thousands of scripts share one
+executor. Known limitations (collector fuel under very tight budgets, async calls inside
+coroutines) are listed in [`docs/known-issues.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/docs/known-issues.md). Feedback and bug
+reports are welcome.
 
 Requires Rust 1.96 or later (edition 2024).
 
