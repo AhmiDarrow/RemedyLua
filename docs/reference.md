@@ -1129,6 +1129,34 @@ fuel of copying those bytes. A chunk only comes from source the host compiled: t
 way to make one from bytes, so nothing needs verifying, and `load` still refuses binary
 chunks. The compile itself runs in the state `compile` is called on, under its limits.
 
+### Async host functions
+
+`create_async_function(name, f)` (and `register_async`) makes a host function that returns
+a future: `f: Fn(&mut Lua, A) -> impl Future<Output = Result<R, Error>> + Send + 'static`,
+with `A` read as `create_typed` reads it, before the future is made, and `R: IntoLuaMulti`
+made into results when the call resumes. Run the script with `call_async(f, args)`, a
+`CallFuture` any executor can poll (no runtime is assumed or depended on). Where the script
+calls the function, the call suspends: its Lua frames stay in the state, the future is
+polled with the executor's waker, and the call resumes when it is ready. The instruction
+that called the function runs again and the function returns the future's value, so to the
+script it simply returned: the results, the fuel used (time suspended spends none) and every
+effect are those of a plain host function returning the same value. An error from the
+future is raised at the call and `pcall` catches it like any host error.
+
+A call suspends at a call, a tail call or a generic `for` iterator, from any depth of Lua
+functions (`pcall`'d ones included). It cannot suspend where Rust lies under the function:
+a metamethod that is a host function, a library function's callback (`table.sort`'s
+comparator, `string.gsub`'s replacement), inside a coroutine (coroutines are resumed through
+Rust), or a call from plain `call`. There it is C Lua's error, "attempt to yield across a
+C-call boundary", and the future is never made.
+
+While a call is suspended nothing else runs in the state (the `CallFuture` borrows it).
+`time_limit` is wall-clock and keeps running while suspended; an interrupt set meanwhile
+stops the call at its next poll. Dropping the `CallFuture` early drops the call as
+`cancel_call` does: the frames go, the state is usable, and nothing after the suspension
+point ran. `call_pending` says whether a call is suspended (or paused by the unstable
+`start_call`).
+
 ### Data in and out
 
 `to_data(v, DataLimits)` copies a value out as owned `Data`, raw: no metamethod runs, so

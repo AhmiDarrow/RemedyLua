@@ -65,6 +65,7 @@
 #[path = "front.rs"]
 pub mod __front;
 mod ast;
+mod asyncs;
 mod bytecode;
 mod check;
 mod chunk;
@@ -93,6 +94,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use asyncs::CallFuture;
 pub use chunk::CompiledChunk;
 pub use convert::{FromLua, FromLuaMulti, IntoLua, IntoLuaMulti, Variadic};
 pub use diag::{Diagnostic, Pos, Severity};
@@ -1128,19 +1130,6 @@ impl Lua {
         if self.gc_is_pending() { CallPoll::Pending } else { CallPoll::Ready(r) }
     }
 
-    /// Drops the pending call (the collector's step it paused in is finished first,
-    /// uncharged): the state is usable again, as after a call stopped by a limit.
-    #[cfg(feature = "unstable-resumable")]
-    pub fn cancel_call(&mut self) {
-        self.gc_drop_pending();
-    }
-
-    /// Whether a call is pending (see [`Lua::start_call`]).
-    #[cfg(feature = "unstable-resumable")]
-    pub fn call_pending(&self) -> bool {
-        self.gc_is_pending()
-    }
-
     /// Test probe (SEC7-G1, until the host's entry for it is settled): calls `f` with the
     /// collector's polls bounded to `slots` table slots each, resuming the call each time a
     /// marking step pauses at a poll's end, until it returns. Its result, and the polls it
@@ -1547,6 +1536,8 @@ impl Lua {
             // back after (the residual of S6-RES-4).
             let aside = (crate::table::take_probes(), crate::debug::take_work());
             let out = f(lua, &args);
+            // (Taken at once: a limit seen below must not leave it for the next error.)
+            let suspended = out.is_err() && std::mem::take(&mut lua.async_suspend);
             crate::table::put_probes(aside.0);
             crate::debug::put_work(aside.1);
             lua.host_rets.truncate(lua.host_rets_base);
@@ -1563,6 +1554,8 @@ impl Lua {
             }
             let out = match out {
                 Ok(out) => out,
+                // An async host function suspending the call (`Lua::call_async`).
+                Err(_) if suspended => return Err(vm::ErrorKind::Pending.into()),
                 Err(e) => return Err(lua.from_host_error(e)),
             };
             // A value whose object was collected must not reach the script.

@@ -736,6 +736,14 @@ pub struct Lua {
     pub(crate) gc_pending: Option<(usize, usize, usize)>,
     /// The call from the host paused with it, its frames kept.
     pub(crate) pending_call: Option<PendingCall>,
+    /// The future a suspended host function waits on (`Lua::call_async`).
+    pub(crate) async_fut: Option<crate::asyncs::AsyncFut>,
+    /// What that future gave, for the function's call run again on resume.
+    pub(crate) async_ready: Option<Result<crate::asyncs::AsyncOut, crate::Error>>,
+    /// A call from `call_async` is running: async host functions may suspend it.
+    pub(crate) async_mode: bool,
+    /// The error the host function returning now gave is its suspension.
+    pub(crate) async_suspend: bool,
     /// The paused instruction runs again on resume, without the step it took.
     pub(crate) due_skip: bool,
     /// A step paused inside its atomic phase: the work the step had done before it, and
@@ -1031,6 +1039,10 @@ impl Lua {
             gc_owed_probe: (0, 0),
             gc_pending: None,
             pending_call: None,
+            async_fut: None,
+            async_ready: None,
+            async_mode: false,
+            async_suspend: false,
             due_skip: false,
             gc_atomic_pre: None,
             atomic_deferred: 0,
@@ -4738,6 +4750,25 @@ impl Lua {
                     }
                 };
             }
+            // A host function that suspended the call (`Lua::call_async`): its call
+            // instruction runs again on resume, as `collectgarbage('step')`'s does, its
+            // fetch's unit given back; the function then returns what its future gave.
+            macro_rules! suspend_at {
+                ($r:expr) => {
+                    if let Err(e) = &$r
+                        && e.is_pending()
+                        && self.async_fut.is_some()
+                    {
+                        save!();
+                        if let Some(fr) = self.cur.frames.last_mut() {
+                            fr.pc = pc - 1 - usize::from(base != frame_base);
+                        }
+                        self.fuel += 1;
+                        self.rewound = true;
+                        return Err(ErrorKind::Pending.into());
+                    }
+                };
+            }
             macro_rules! t {
                 ($e:expr) => {
                     match $e {
@@ -5553,6 +5584,7 @@ impl Lua {
                             },
                             _ => call!(self.precall(func, nargs, nres, FrameKind::Normal, true)),
                         };
+                        suspend_at!(called);
                         match ta!(called, [O::Reg(a)]) {
                             Called::Done => {
                                 if self.heap.gc_due() {
@@ -5588,8 +5620,9 @@ impl Lua {
                             tpop!(self.tail_call(func, nargs));
                             continue 'reload;
                         }
-                        match ta!(call!(self.precall(func, nargs, -1, FrameKind::Normal, true)), [O::Reg(a)])
-                        {
+                        let called = call!(self.precall(func, nargs, -1, FrameKind::Normal, true));
+                        suspend_at!(called);
+                        match ta!(called, [O::Reg(a)]) {
                             Called::Done => {}
                             Called::Lua | Called::Switched => continue 'reload,
                         }
@@ -5703,6 +5736,7 @@ impl Lua {
                                 )),
                                 e => e.into(),
                             });
+                        suspend_at!(r);
                         match ta!(r, [O::Reg(a)]) {
                             Called::Done => {}
                             Called::Lua | Called::Switched => continue 'reload,

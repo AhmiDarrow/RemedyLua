@@ -5,6 +5,8 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+#[path = "../async_host.rs"]
+mod async_host;
 #[path = "../compiled_chunk.rs"]
 mod compiled_chunk;
 #[path = "../conformance.rs"]
