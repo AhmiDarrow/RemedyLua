@@ -1233,6 +1233,21 @@ impl Lua {
         self.charge_room(n, true)
     }
 
+    /// `charge_mem` for an object about to take a free slab slot, whose bytes (`credit`,
+    /// read again after a collection) are counted in the slack already (`Mem::charge_net`).
+    pub(crate) fn charge_mem_reusing(&mut self, n: usize, credit: impl Fn(&Heap) -> usize) -> Result<(), LuaError> {
+        if self.heap.mem.charge_net(n, credit(&self.heap)).is_ok() {
+            return Ok(());
+        }
+        self.emergency_gc()?;
+        if self.heap.mem.charge_net(n, credit(&self.heap)).is_ok()
+            || (self.release_held()? && self.heap.mem.charge_net(n, credit(&self.heap)).is_ok())
+        {
+            return Ok(());
+        }
+        Err(self.memory_error(false))
+    }
+
     fn charge_room(&mut self, n: usize, own: bool) -> Result<(), LuaError> {
         if self.heap.mem.charge(n).is_ok() {
             return Ok(());
@@ -1394,7 +1409,7 @@ impl Lua {
     ) -> Result<Value, LuaError> {
         let up: Box<[Value]> = upvals.into_boxed_slice();
         let size = crate::heap::FUNC_BASE + crate::heap::boxed(up.len() * 16);
-        self.charge_mem(size)?;
+        self.charge_mem_reusing(size, |h| h.funcs.free_credit())?;
         let r = self.heap.new_func_charged(Func::Native { f, upvals: up, name, in_place: 0 });
         let v = Value::Func(r);
         self.hold(v);
@@ -5978,8 +5993,9 @@ impl Lua {
                 }
                 Err(None) => return Err(LuaError::msg("internal: no such prototype")),
                 // Not enough memory: collect (or stop at the limit), then make it.
-                Err(Some(size)) => {
-                    self.charge_mem(size)?;
+                Err(Some((size, fresh))) => {
+                    // The free slots it would take counted again after the collection.
+                    self.charge_mem_reusing(size, |h| closure_credit(h, fresh))?;
                     self.heap.mem.release(size);
                 }
             }
@@ -6979,6 +6995,12 @@ pub(crate) fn list_fuel(n: usize) -> u64 {
 /// Open upvalues moved (16 bytes each) per unit of fuel when a new one is put below them.
 const OPEN_SHIFT_PER_FUEL: usize = 32;
 
+/// The slack bytes a new closure making `fresh` upvalues takes back: its function's free
+/// slot and its upvalues' (VER-M1: their bytes are counted in `Mem::used` already).
+fn closure_credit(heap: &Heap, fresh: usize) -> usize {
+    heap.funcs.free_credit() + heap.upvals.free_credit() * fresh.min(heap.upvals.free_len())
+}
+
 pub(crate) fn new_closure(
     heap: &mut Heap,
     open: &mut Vec<(usize, u32)>,
@@ -6987,7 +7009,7 @@ pub(crate) fn new_closure(
     closure: FuncRef,
     base: usize,
     p: usize,
-) -> Result<(Value, u64), Option<usize>> {
+) -> Result<(Value, u64), Option<(usize, usize)>> {
     let child = heap.protos.get(parent).and_then(|pp| pp.protos.get(p)).copied().ok_or(None)?;
     // The upvalue descriptions, copied out (making upvalues below needs the heap mutably):
     // into a buffer on the stack for the common few, without an allocation.
@@ -7018,10 +7040,10 @@ pub(crate) fn new_closure(
     // at 4x plain code per unit. A unit per 8 upvalues, and 2 more per 8 made, charged by
     // both paths from this count, so fuel stays the same either way.
     let mut extra = ((descs.len() + 2 * fresh) / 8) as u64;
-    if !heap.mem.fits(size) {
-        return Err(Some(size));
+    // The function's free slot and the upvalues' (VER-M1: their bytes are counted already).
+    if heap.mem.charge_net(size, closure_credit(heap, fresh)).is_err() {
+        return Err(Some((size, fresh)));
     }
-    let _ = heap.mem.charge(size);
     let mut ups = Vec::with_capacity(descs.len());
     // Open upvalues moved up to make room for new ones (SEC-M6).
     let mut shifted = 0usize;

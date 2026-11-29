@@ -45,9 +45,15 @@ in the suite it belongs to). Inputs that showed a harness mistake stay in
 
 ## Findings so far
 
-- **VER-M1** (`gen`, open, `fuzz_regress::garbage_loops_stay_within_a_small_cap`, `[known]`):
-  under a small memory cap, a loop that only makes garbage ends with a memory error, and
-  `memory_used` reads past the cap.
+- **VER-M1** (`gen`, fixed, `fuzz_regress::garbage_loops_stay_within_a_small_cap`): under a
+  small memory cap, a loop that only makes garbage ended with a memory error, and
+  `memory_used` read past the cap. Two causes. Functions, tables, threads and prototypes
+  were charged less than the slab slot their sweep moves into the slack (48 against 62
+  bytes for a function), so freeing garbage raised the account. And a closure or host
+  function was checked against the cap before it took a free slot whose bytes were counted
+  already. Each kind's least charge now covers its slot (compile-time asserts in
+  `heap.rs`), and function allocations charge their net growth (`Mem::charge_net`), as
+  tables did.
 - `parse`: inputs nested deeper than 200 levels, then a lexical error. The reference parser
   reports the level limit and the real one the lexical error. This is the documented
   difference (no fixed syntax level), not a bug; the harness now skips such inputs as

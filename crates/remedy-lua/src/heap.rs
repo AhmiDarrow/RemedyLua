@@ -410,6 +410,24 @@ impl Mem {
         Ok(())
     }
 
+    /// `charge` for an object that takes a free slab slot whose `credit` bytes are in the
+    /// slack already (`Slab::free_credit`): only its net growth must fit under the cap, as
+    /// the slot's bytes leave the slack when it is taken (VER-M1: a closure at the cap was
+    /// refused although a free slot could hold it). The caller takes the slot next.
+    pub fn charge_net(&mut self, n: usize, credit: usize) -> Result<(), ()> {
+        let net = n.saturating_sub(credit);
+        if self.used.saturating_add(net) > self.cap.saturating_add(self.headroom) && !self.fits_drained(net) {
+            self.refused = true;
+            return Err(());
+        }
+        self.used = self.used.saturating_add(n);
+        self.debt = self.debt.saturating_add(isize::try_from(n).unwrap_or(isize::MAX));
+        if self.stress {
+            self.debt = self.debt.max(1);
+        }
+        Ok(())
+    }
+
     /// `charge` past the cap: the pool given back, then the charge or the refusal.
     #[cold]
     #[inline(never)]
@@ -511,7 +529,16 @@ pub(crate) const STR_BASE: usize = 64;
 pub(crate) const fn str_mem(len: usize) -> usize {
     STR_BASE + len + if len > INLINE { 16 } else { 0 }
 }
-pub(crate) const FUNC_BASE: usize = 48;
+/// A function's own record: at least its slab slot (`Slab::SLOT_BYTES`: the object and its
+/// bookkeeping), which its sweep moves into the slack. VER-M1: it was a flat 48 against a
+/// 62-byte slot, so every dead closure raised `Mem::used` by 14 bytes as it was freed, and a
+/// loop making garbage under a small cap ended past the cap with a memory error.
+pub(crate) const FUNC_BASE: usize = at_least(48, Slab::<Func>::SLOT_BYTES);
+
+/// The larger of `a` and `b` (`usize::max` is not const).
+pub(crate) const fn at_least(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
 
 /// What a boxed slice of `bytes` bytes takes (SEC-M9: a closure's upvalue list was charged
 /// its 8 bytes a reference, against the allocation's header and rounding: a closure over
@@ -538,6 +565,20 @@ pub(crate) const THREAD_BASE: usize = {
     let need = std::mem::size_of::<ThreadState>() + std::mem::size_of::<Box<ThreadState>>() + 16;
     if need > 256 { need } else { 256 }
 };
+/// What a thread is charged beyond its stack and frames: its free slab slot, which holds a
+/// fresh state (`Slab::with_slot_extra(_, THREAD_BASE)`), so freeing a thread with an empty
+/// stack moves its charge into the slack without raising `Mem::used` (VER-M1).
+pub(crate) const THREAD_CHARGE: usize = THREAD_BASE + Slab::<Box<ThreadState>>::SLOT_BYTES;
+
+// VER-M1: a swept object's charge is released and its slot's bytes (`Slab::slot_bytes`)
+// go into the slack, so each kind's least charge must cover its slot, or freeing garbage
+// raises the account (past the cap, where the next allocation is refused).
+const _: () = assert!(str_mem(0) >= Slab::<LStr>::SLOT_BYTES);
+const _: () = assert!(crate::table::TABLE_BASE >= Slab::<crate::table::Table>::SLOT_BYTES);
+const _: () = assert!(FUNC_BASE >= Slab::<Func>::SLOT_BYTES);
+const _: () = assert!(UPVAL_SIZE >= Slab::<Upval>::SLOT_BYTES);
+const _: () = assert!(UD_BASE >= Slab::<UserData>::SLOT_BYTES);
+const _: () = assert!(crate::bytecode::PROTO_BASE >= Slab::<Proto>::SLOT_BYTES);
 
 /// A host function: reentrant, so it may be called again from script code it calls.
 pub(crate) type HostFn = Arc<
@@ -684,7 +725,7 @@ pub(crate) fn shrink_frames(frames: &mut Vec<Frame>, mem: &mut Mem) {
 
 impl ThreadState {
     pub fn mem_size(&self) -> usize {
-        THREAD_BASE + self.stack.capacity() * SLOT_SIZE + self.frames.capacity() * FRAME_BYTES
+        THREAD_CHARGE + self.stack.capacity() * SLOT_SIZE + self.frames.capacity() * FRAME_BYTES
     }
 }
 
@@ -1295,6 +1336,16 @@ impl<T: Default> Slab<T> {
         };
         self.color.push(color_for(i));
         (i as u32, generation)
+    }
+
+    /// Free slots waiting for reuse.
+    pub(crate) fn free_len(&self) -> usize {
+        self.free.len()
+    }
+
+    /// The slack bytes the next allocation here takes back (a free slot's), or 0.
+    pub(crate) fn free_credit(&self) -> usize {
+        if self.free.is_empty() { 0 } else { self.slot_bytes }
     }
 
     /// A freed slot taken for a new object (it holds `T::default()`, for the caller to fill
