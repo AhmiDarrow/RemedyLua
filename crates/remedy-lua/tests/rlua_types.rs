@@ -614,14 +614,17 @@ fn annotations_never_change_behaviour() {
     }
 }
 
-/// `check` on the small stack, within `limit`: its diagnostics.
+/// `check` on the small stack, within `limit` of its thread's CPU time: its diagnostics.
+/// (CPU, not wall time: the bound tells a check stopped by its work bound, a few seconds
+/// here, from one without it, minutes; wall time also counted the time the thread waited
+/// for a core, and a busy machine took a 2.5 s check to 13.9 s.)
 fn bounded(src: String, limit: Duration) -> Vec<remedy_lua::Diagnostic> {
     let len = src.len();
     let head: String = src.chars().take(60).collect();
     let r = harness::with_timeout(crate::common::SMALL_STACK, move || {
-        let t = Instant::now();
+        let t = remedy_lua_oracle::thread_cpu();
         let d = remedy_lua::check(src.as_bytes(), "deep.rlua");
-        (d, t.elapsed())
+        (d, Duration::from_nanos(remedy_lua_oracle::thread_cpu().saturating_sub(t)))
     });
     let Some((d, took)) = r else { panic!("check did not finish ({len} bytes): {head}") };
     assert!(took < limit, "check took {took:?} on {len} bytes: {head}");
