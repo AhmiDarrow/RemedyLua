@@ -1230,13 +1230,17 @@ fn s5b_cost_4_new_coroutines_reuse_closed_stacks() {
         assert!(per >= 45, "{per} units per coroutine made and left suspended");
         // A spare stack stays counted (resident until reused or a full collection): closing
         // a coroutine gives back its frame records only, and a full collection all of it.
+        // Measured on what the memory limit counts (`Lua::memory_used`), spare stacks
+        // included: `collectgarbage('count')` counts the live objects only, as C's does
+        // (VER-G1), and C gives most of a closed coroutine's stack back.
         let mut lua = Lua::new(Limits::default(), Libs::ALL);
+        lua.register("used", |l, _| Ok(vec![remedy_lua::Value::Int(l.memory_used() as i64)])).unwrap();
         let r = lua
             .exec(
                 "collectgarbage('stop') local co = coroutine.create(function() coroutine.yield() end) coroutine.resume(co) \
-                 local before = collectgarbage('count') coroutine.close(co) local after = collectgarbage('count') \
-                 co = nil collectgarbage() collectgarbage('stop') local base = collectgarbage('count') \
-                 return (before - after) * 1024, (after - base) * 1024",
+                 local before = used() coroutine.close(co) local after = used() \
+                 co = nil collectgarbage() collectgarbage('stop') local base = used() \
+                 return before - after, after - base",
                 "=spare",
             )
             .unwrap();
