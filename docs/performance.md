@@ -64,3 +64,27 @@ The goal for the main suite is a geometric mean at or under 1.2x. Changes are he
 
 Profile-guided optimization helps only on the workload it was trained on; see Building for
 speed in `docs/reference.md`.
+
+## Criterion benchmarks (`benches/criterion.rs`)
+
+`cargo bench -p remedy-lua --bench criterion` measures what a host pays when embedding,
+next to C Lua 5.4.7 where a comparison makes sense:
+
+- **`sandbox`**: creating a limited state (`Libs::SAFE`, fuel and memory caps), running a
+  one-liner in it, and loading a ~2,000-line prelude from source versus from a
+  `CompiledChunk`.
+- **`call`**: one Rust -> Lua call, and 100 Lua -> Rust typed host calls.
+- **`workload`**: small scripts in a long-lived state, RemedyLua (metering on) against C Lua
+  (no hooks).
+
+<!-- CRITERION-RESULTS -->
+
+## Frame times (`examples/frametimes.rs`)
+
+`cargo run --release --example frametimes` runs a garbage-heavy per-frame script (about 200
+short-lived tables a frame, 1,000 live) 10,000 times in one state and prints the
+distribution. Because the incremental collector does its work in small steps paid for by
+allocation, the tail stays within a small multiple of the median: there are no
+stop-the-world pauses.
+
+<!-- FRAMETIME-RESULTS -->
