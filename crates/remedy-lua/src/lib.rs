@@ -84,9 +84,12 @@ mod number;
 mod parser;
 #[cfg(feature = "serde")]
 mod serde_impl;
+#[cfg(feature = "serde")]
+mod serde_table;
 mod shardmap;
 mod stdlib;
 mod table;
+mod userdata;
 mod value;
 mod vm;
 
@@ -96,15 +99,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use asyncs::CallFuture;
 pub use chunk::CompiledChunk;
-pub use convert::{FromLua, FromLuaMulti, IntoLua, IntoLuaMulti, Variadic};
+pub use convert::{FromLua, FromLuaMulti, HostFunction, HostResult, IntoLua, IntoLuaMulti, Variadic};
 pub use diag::{Diagnostic, Pos, Severity};
 #[doc(hidden)]
 pub use gctrace::{FULL_BEGAN_MARK, FULL_BEGAN_PAUSE, FULL_BEGAN_SWEEP, TraceOp, TraceRecord};
+#[cfg(feature = "derive")]
+pub use remedy_lua_derive::{UserData, lua_methods};
 #[cfg(feature = "serde")]
 pub use serde_impl::MAX_SERDE_DEPTH;
 pub use stdlib::io::{IoError, Stream};
+pub use userdata::{UserData, UserDataMethod, no_such_field, read_only_field};
 pub use value::{FuncRef, StrRef, TableRef, ThreadRef, UdRef, Value};
 pub use vm::Lua;
+
+/// Support for the code `#[derive(UserData)]` and `#[lua_methods]` write: not a stable API.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::userdata::private::*;
+}
 
 /// What `io.open` asks for a file (`Lua::set_file_opener`): the name and the mode.
 pub(crate) type IoOpener =
@@ -1669,6 +1681,53 @@ impl Lua {
     {
         let short = name.rsplit('.').next().unwrap_or(name).to_owned();
         let func = self.create_typed_mut(&short, f)?;
+        self.register_value(name, func)
+    }
+
+    /// A Rust function scripts can call, from a plain closure or `fn` with typed arguments
+    /// and no `&mut Lua`: `|a: i64, b: String| -> Result<bool, Error>`, up to twelve
+    /// arguments (each [`FromLua`]; the last may be a [`Variadic`]), returning anything
+    /// [`IntoLuaMulti`] is or a `Result` of one ([`HostResult`]). Arguments convert as for
+    /// [`Lua::create_typed`], with the same `bad argument #n to 'name' (...)` errors.
+    ///
+    /// ```
+    /// # use remedy_lua::{Error, Lua, Limits, Libs, Value};
+    /// let mut lua = Lua::new(Limits::default(), Libs::SAFE);
+    /// let f = lua.create_fn("starts", |s: String, p: String| -> Result<bool, Error> {
+    ///     Ok(s.starts_with(&p))
+    /// })?;
+    /// lua.set_global("starts", f)?;
+    /// let r = lua.exec("return starts('remedy', 'rem')", "=t")?;
+    /// assert!(matches!(r.as_slice(), [Value::Bool(true)]));
+    /// let e = lua.exec("return starts('remedy')", "=t").unwrap_err();
+    /// assert!(e.to_string().contains("bad argument #2 to 'starts' (string expected, got no value)"), "{e}");
+    /// # Ok::<(), remedy_lua::Error>(())
+    /// ```
+    pub fn create_fn<Args: 'static>(
+        &mut self,
+        name: &str,
+        f: impl HostFunction<Args>,
+    ) -> Result<Value, Error> {
+        self.create_function(name, move |lua, args| f.call_host(lua, args))
+    }
+
+    /// [`Lua::register`] for a [`Lua::create_fn`] function.
+    ///
+    /// ```
+    /// # use remedy_lua::{Lua, Limits, Libs, Value};
+    /// let mut lua = Lua::new(Limits::default(), Libs::SAFE);
+    /// lua.register_fn("math2.add", |a: i64, b: i64| a + b)?;
+    /// let r = lua.exec("return math2.add(2, 3)", "=t")?;
+    /// assert!(matches!(r.as_slice(), [Value::Int(5)]));
+    /// # Ok::<(), remedy_lua::Error>(())
+    /// ```
+    pub fn register_fn<Args: 'static>(
+        &mut self,
+        name: &str,
+        f: impl HostFunction<Args>,
+    ) -> Result<(), Error> {
+        let short = name.rsplit('.').next().unwrap_or(name).to_owned();
+        let func = self.create_fn(&short, f)?;
         self.register_value(name, func)
     }
 

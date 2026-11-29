@@ -1092,6 +1092,79 @@ lua.register_typed("fmt.join", |_, (sep, parts): (String, Variadic<String>)| {
   as `Data`.
 - Implement `FromLua` / `IntoLua` for your own types to take or return them directly.
 
+#### Plain closures
+
+`create_fn(name, f)` and `register_fn("lib.name", f)` take a plain closure or `fn` with
+typed arguments and no `&mut Lua` or tuple: `Fn(A, B, ..) -> R` for up to twelve arguments
+(each `FromLua`; the last may be a `Variadic<T>`), returning anything `IntoLuaMulti` is or a
+`Result<_, Error>` of one (the `HostResult` trait). Arguments convert, are charged and fail
+exactly as for `create_typed`. A closure that needs the state uses `create_typed`.
+
+```rust
+lua.register_fn("text.starts", |s: String, p: String| s.starts_with(&p))?;
+lua.register_fn("math2.div", |a: i64, b: i64| -> Result<i64, Error> {
+    a.checked_div(b).ok_or_else(|| Error::runtime("division by zero"))
+})?;
+```
+
+### Typed userdata and `#[derive(UserData)]`
+
+A type that implements `UserData` becomes a userdata scripts use through fields and
+methods: `create_typed_userdata(data)`. Its metatable (`userdata_metatable::<T>()`, made
+once per state and type, which a host may add `__tostring` or other metamethods to) has
+`__index` (readable fields, then methods; any other key is `nil`), `__newindex` (writable
+fields; any other key, or a read-only field, is an error, never a silent no-op) and
+`__name` (the type's name, which errors and `tostring` use). Everything is made with
+`create_table`, `create_function` and `create_userdata`, so it counts against the memory
+limit; a field's value converts as a typed host function's argument does, with the same
+fuel for copying strings.
+
+With the `derive` feature (the `remedy-lua-derive` proc-macro crate; the default build
+still has no dependencies), `#[derive(UserData)]` writes the implementation and
+`#[lua_methods]` on an inherent `impl` block exposes its methods:
+
+```rust
+use remedy_lua::{Error, UserData, lua_methods};
+
+#[derive(UserData)]
+#[lua(name = "Account")]        // the name in scripts and errors (default: the type's)
+struct Account {
+    #[lua(get)]                 // read-only (the type: Clone + IntoLua)
+    owner: String,
+    #[lua(get, set)]            // read and written (also FromLua)
+    note: String,
+    #[lua(get, rename = "bal")] // its name in scripts
+    balance: i64,
+    pin: u32,                   // fields are hidden unless marked (#[lua(skip)] says so)
+}
+
+#[lua_methods]
+impl Account {
+    fn deposit(&mut self, amount: i64) -> Result<i64, Error> { /* ... */ }
+    #[lua(rename = "summary")]
+    fn describe(&self) -> String { /* ... */ }
+    #[lua(skip)]
+    fn audit(&self) {}          // not exposed; neither is a fn without &self / &mut self
+}
+
+let a = lua.create_typed_userdata(account)?;   // or return an Account from a host function
+```
+
+- **Methods** take `&self` or `&mut self`, then `FromLua` arguments (the last may be a
+  `Variadic<T>`), and return anything `IntoLuaMulti` is or a `Result<_, Error>`. They
+  cannot be generic or async or take `self` by value; a result cannot borrow from `self`.
+  The userdata is borrowed only while the method body runs (arguments convert before,
+  results are made after).
+- **Errors** are C Lua's: `p:shift('a')` is `bad argument #1 to 'shift' (number expected,
+  got string)`; `p.shift(5)` is `bad argument #1 to 'shift' (Point expected, got number)`;
+  `p.x = {}` is `bad argument #3 to 'newindex' (number expected, got table for field
+  'x')`; `p.label = 'x'` is `field 'label' of Point is read-only`; `p.nope = 1` is `Point has
+  no field 'nope'`. A method's `Err` is raised at the call; `pcall` catches all of them.
+- A derived type is also `IntoLua`, so host functions and methods can return it.
+- The derive takes structs (named fields, tuple or unit) and enums (methods only), not
+  generic types or unions. Implement `UserData` by hand (`NAME`, `get_field`, `set_field`,
+  `methods`) for anything else.
+
 ### Userdata, tracked userdata and app data
 
 - `create_userdata(data, meta)` makes a full userdata holding any `T: Any + Send`. Methods
@@ -1179,6 +1252,32 @@ an unsigned integer above `i64::MAX` becomes a float, and nesting deeper than
 payload cannot exhaust the host's stack. The format bounds the payload's size; use
 `from_data_with` to bound what goes into the state.
 
+The `serde` feature also converts Rust types straight to and from live tables.
+`to_table_serde(&value)` makes a new table from anything that serializes to a struct, map
+or sequence, and `from_table_serde::<T>(table)` reads one back (raw: no metamethod runs).
+Shapes are serde_json's: structs and maps are tables of their entries, sequences and tuples
+tables keyed `1..=n`, `None` and `()` are `nil` (left out of tables), a unit enum variant is
+its name and any other variant a one-key table (`{Circle = {r = 1}}`), and byte strings are
+sequences of integers. Reading, an integral float reads as an integer and an integer as a
+float. Both directions go through `Data`, so its bounds hold: nesting deeper than
+`MAX_SERDE_DEPTH` is an error either way, a table that holds itself (at any depth) is an
+error rather than a loop, reading stops at `DataLimits::default()`'s values and bytes, the
+table made counts against the memory limit, and inside a call what is copied is charged as
+fuel. A table of the wrong shape, a cycle, or a function inside is an `Error::Runtime`
+(`pcall` can catch it when a host function passes it on); a Rust value that is not a table
+is an `Error::Host`.
+
+```rust
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Job { name: String, tries: u8, tags: Vec<String> }
+
+lua.register_typed("submit", |lua, t: TableRef| {
+    let job: Job = lua.from_table_serde(t)?;  // bad shapes: the script's error
+    Ok(job.tries)
+})?;
+let t = lua.to_table_serde(&job)?;
+```
+
 ### Output
 
 `print` and `warn` (with `Libs::PRINT`) write to a buffer that `take_output()` drains, or
@@ -1262,13 +1361,17 @@ Everything public in `remedy_lua`. The rustdoc has each item's details.
 - **Host functions**: `create_function`, `create_function_mut`, `register`,
   `register_mut`; typed: `create_typed`, `create_typed_mut`, `register_typed`,
   `register_typed_mut`, with `FromLua`, `IntoLua`, `FromLuaMulti`, `IntoLuaMulti`,
-  `Variadic` and `Error::BadArgument`.
+  `Variadic` and `Error::BadArgument`; plain closures: `create_fn`, `register_fn`, with
+  `HostFunction` and `HostResult`.
 - **Modules** (for `require`, with `Libs::REQUIRE`): `add_module`, `add_module_source`,
   `set_module_loader`.
 - **Userdata**: `create_userdata`, `create_userdata_tracked`, `set_userdata_size`,
-  `userdata`, `userdata_mut`, `take_collected`.
+  `userdata`, `userdata_mut`, `take_collected`; typed: `create_typed_userdata`,
+  `userdata_metatable`, the `UserData` trait (`UserDataMethod`, `no_such_field`,
+  `read_only_field`), and with `derive`, `#[derive(UserData)]` and `#[lua_methods]`.
 - **App data**: `set_app_data`, `app_data`, `app_data_mut`, `take_app_data`.
-- **Data**: `to_data(v, DataLimits)`, `from_data`, `from_data_with`.
+- **Data**: `to_data(v, DataLimits)`, `from_data`, `from_data_with`; with `serde`,
+  `to_table_serde`, `from_table_serde` and `MAX_SERDE_DEPTH`.
 - **Output**: `take_output`, `set_print`, `clear_print`, `set_warnings`.
 - **Time and stopping**: `interrupt_handle` (`Interrupt::interrupt`, `reset`, `is_set`),
   `set_time_limit`, `set_os_clocks`, `set_utc_offset`.
