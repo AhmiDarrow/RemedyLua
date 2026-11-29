@@ -7,11 +7,11 @@ Two small binaries sit on top of the library:
 | `remedy-lua-cli` | `rlua`     | check, run and format `.rlua` / `.lua` files from the terminal  |
 | `remedy-lua-lsp` | `rlua-lsp` | a minimal language server: diagnostics and hover types          |
 
-Install from the repository (or, once published, from crates.io):
+Install from crates.io (or from a checkout with `cargo install --path crates/remedy-lua-cli`):
 
 ```sh
-cargo install --path crates/remedy-lua-cli
-cargo install --path crates/remedy-lua-lsp
+cargo install remedy-lua-cli
+cargo install remedy-lua-lsp
 ```
 
 (The crates.io name `rlua` belongs to another project, so the package is

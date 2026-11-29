@@ -47,7 +47,7 @@ Add it from crates.io:
 
 ```toml
 [dependencies]
-remedy-lua = "0.3"
+remedy-lua = "0.4"
 ```
 
 ```rust
@@ -131,11 +131,12 @@ churn), with full metering on. Per-benchmark numbers and methodology are in
 
 ## Status
 
-Version **0.3.0**: ready for general testing. The language, standard library, limits and
+Version **0.4.0**: ready for general testing. The language, standard library, limits and
 host API are feature-complete and tested against C Lua 5.4.7, including differential
-fuzzing. 0.3.0 adds typed host functions, an optional `serde` feature for `Data`,
-host-compiled chunks, and async host functions that let thousands of scripts share one
-executor. Known limitations (collector fuel under very tight budgets, async calls inside
+fuzzing, cargo-fuzz targets and the official PUC-Rio test suite. 0.4.0 adds
+`#[derive(UserData)]`, bare-closure host functions, serde for live tables, the `rlua`
+CLI and `rlua-lsp`, rendered diagnostics with hints, and a collector that never copies
+the heap (no multi-millisecond stalls on large heaps). Known limitations (collector fuel under very tight budgets, async calls inside
 coroutines) are listed in [`docs/known-issues.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/docs/known-issues.md). Feedback and bug
 reports are welcome.
 

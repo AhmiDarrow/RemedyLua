@@ -77,7 +77,25 @@ next to C Lua 5.4.7 where a comparison makes sense:
 - **`workload`**: small scripts in a long-lived state, RemedyLua (metering on) against C Lua
   (no hooks).
 
-<!-- CRITERION-RESULTS -->
+Measured for 0.4.0 on an Intel i9-10900K, Windows, Rust 1.96.0 (`--warm-up-time 1
+--measurement-time 4`), with other builds running on the machine; ratios between the two
+engines in the same run are steadier than the absolute times.
+
+| Benchmark | RemedyLua | C Lua 5.4.7 | Ratio |
+|---|---:|---:|---:|
+| `sandbox/new_safe` (new limited state) | 36.9 µs | | |
+| `sandbox/new_safe_and_run_hello` | 49.9 µs | | |
+| `sandbox/new_plus_prelude_from_source` | 10.66 ms | | |
+| `sandbox/new_plus_prelude_precompiled` (`CompiledChunk`) | 0.61 ms | | 17.5x faster than from source |
+| `call/rust_to_lua_add` | 360 ns | | |
+| `call/lua_to_rust_typed_x100` (per call) | 220 ns | | |
+| `workload/fib20` | 681 µs | 506 µs | 1.35x |
+| `workload/table_fill_sort_10k` | 2.62 ms | 2.93 ms | 0.89x |
+| `workload/string_build_concat` | 1.04 ms | 1.74 ms | 0.60x |
+| `workload/closures_and_gc` | 3.46 ms | 2.75 ms | 1.26x |
+
+RemedyLua meters every instruction (fuel, memory, interrupts) and C Lua here runs with no
+hooks, so the ratios include the cost of the sandbox.
 
 ## Frame times (`examples/frametimes.rs`)
 
@@ -87,4 +105,13 @@ distribution. Because the incremental collector does its work in small steps pai
 allocation, the tail stays within a small multiple of the median: there are no
 stop-the-world pauses.
 
-<!-- FRAMETIME-RESULTS -->
+Four runs for 0.4.0 on the same machine, with other builds loading it to 38-76%:
+
+| | p50 | p90 | p99 | p99.9 | max |
+|---|---:|---:|---:|---:|---:|
+| best run | 144 µs | 291 µs | 512 µs | 612 µs | 0.78 ms |
+| worst run | 265 µs | 491 µs | 749 µs | 2.09 ms | 5.02 ms |
+
+p99 stays between 0.5 and 0.75 ms in every run. The max follows the machine's load (the
+operating system descheduling the thread), not the collector: no single collector step
+exceeds its slice.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 ### Added
 
 - `derive` feature and the new `remedy-lua-derive` crate (proc-macro; syn, quote and
