@@ -2051,7 +2051,6 @@ impl Lua {
 
     /// Test probe (segmented storage): the objects slabs' storage moved on this thread since
     /// the last read (none once past a slab's first chunk).
-    #[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
     #[doc(hidden)]
     pub fn slab_objects_moved(&mut self) -> u64 {
         crate::heap::take_moved()

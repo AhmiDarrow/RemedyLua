@@ -797,31 +797,28 @@ impl<T> std::ops::Deref for Ahead<T> {
     }
 }
 
-/// A slab's objects: one `Vec` (its growth is the system's `realloc`, which moves a big
-/// one's pages without a copy), or on wasm, where `realloc` copies (19 ms for 32 MiB),
-/// chunks that never move (`Chunked`; natively under the `segmented-arrays` test build).
-#[cfg(not(any(target_family = "wasm", feature = "segmented-arrays")))]
-type Items<T> = Vec<T>;
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
-type Items<T> = Chunked<T>;
-
-/// Objects in chunks of `CHUNK` that never move once full: the first grows as a `Vec`
-/// does up to `CHUNK`, the rest are made at `CHUNK` and filled (SEC8-S1: a slab of 2M
-/// tables doubled from 144 to 288 MiB in one `realloc`, a copy on wasm).
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
+/// A slab's objects, in chunks that never move once made (SEC8-S1, SEC8-S2).
+///
+/// A `Vec` that doubles copies the whole slab when `realloc` cannot grow it in place:
+/// always on Windows (30 to 50 ms in one call at a million tables) and on wasm (19 ms for
+/// 32 MiB), and on glibc once, crossing the mmap threshold (10 to 14 ms at 2^17 tables).
+/// Here the first chunk grows as a `Vec` does, up to `CHUNK` objects (about
+/// `CHUNK_BYTES`, so its last doubling copies at most that), and the rest are made at
+/// `CHUNK` and filled: nothing past the first chunk ever moves.
+///
+/// The first chunk is a field of its own, read directly: a slab of at most `CHUNK`
+/// objects (most states) is read exactly as a `Vec` is, with the reach into a later chunk
+/// a call out of line, taken only once `first` is full.
 pub(crate) struct Chunked<T> {
-    chunks: Vec<Vec<T>>,
+    first: Vec<T>,
+    rest: Vec<Vec<T>>,
     len: usize,
 }
 
-#[cfg(feature = "segmented-arrays")]
-const CHUNK_SHIFT: u32 = 10;
-#[cfg(all(target_family = "wasm", not(feature = "segmented-arrays")))]
-const CHUNK_SHIFT: u32 = 16;
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
-const CHUNK: usize = 1 << CHUNK_SHIFT;
+/// The bytes a chunk holds, about: 2^14 tables (2.4 MB), whose doubling copy measured
+/// 1.0 to 1.4 ms in SEC8-S2's experiment, against 1.6 to 7.3 ms for 2^16.
+const CHUNK_BYTES: usize = 4 << 20;
 
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
 thread_local! {
     /// Objects a slab's storage moved on this thread (only its first chunk's growth can),
     /// for `Lua::slab_objects_moved`.
@@ -829,15 +826,32 @@ thread_local! {
 }
 
 /// The objects slabs' storage moved since the last call (a test probe).
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
 pub(crate) fn take_moved() -> u64 {
     MOVED.with(std::cell::Cell::take)
 }
 
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
 impl<T> Chunked<T> {
+    /// Objects a chunk holds, as a shift: `CHUNK_BYTES` worth (between 2^10 and 2^16),
+    /// or 2^10 under the `segmented-arrays` test build, so tests reach the later chunks.
+    #[cfg(not(feature = "segmented-arrays"))]
+    const SHIFT: u32 = {
+        let size = if std::mem::size_of::<T>() == 0 { 1 } else { std::mem::size_of::<T>() };
+        let n = CHUNK_BYTES / size;
+        let s = if n == 0 { 0 } else { n.ilog2() };
+        if s < 10 {
+            10
+        } else if s > 16 {
+            16
+        } else {
+            s
+        }
+    };
+    #[cfg(feature = "segmented-arrays")]
+    const SHIFT: u32 = 10;
+    const CHUNK: usize = 1 << Self::SHIFT;
+
     const fn new() -> Self {
-        Chunked { chunks: Vec::new(), len: 0 }
+        Chunked { first: Vec::new(), rest: Vec::new(), len: 0 }
     }
 
     #[inline]
@@ -846,76 +860,125 @@ impl<T> Chunked<T> {
     }
 
     fn capacity(&self) -> usize {
-        match self.chunks.split_first() {
-            Some((first, rest)) => first.capacity() + rest.len() * CHUNK,
-            None => 0,
-        }
+        self.first.capacity() + self.rest.len() * Self::CHUNK
     }
 
     #[inline]
     fn get(&self, i: usize) -> Option<&T> {
-        self.chunks.get(i >> CHUNK_SHIFT)?.get(i & (CHUNK - 1))
+        match self.first.get(i) {
+            Some(x) => Some(x),
+            None => self.get_rest(i),
+        }
+    }
+
+    #[inline(never)]
+    fn get_rest(&self, i: usize) -> Option<&T> {
+        let j = i.checked_sub(Self::CHUNK)?;
+        self.rest.get(j >> Self::SHIFT)?.get(j & (Self::CHUNK - 1))
     }
 
     #[inline]
     fn get_mut(&mut self, i: usize) -> Option<&mut T> {
-        self.chunks.get_mut(i >> CHUNK_SHIFT)?.get_mut(i & (CHUNK - 1))
+        if i < self.first.len() {
+            return self.first.get_mut(i);
+        }
+        self.get_rest_mut(i)
+    }
+
+    #[inline(never)]
+    fn get_rest_mut(&mut self, i: usize) -> Option<&mut T> {
+        let j = i.checked_sub(Self::CHUNK)?;
+        self.rest.get_mut(j >> Self::SHIFT)?.get_mut(j & (Self::CHUNK - 1))
     }
 
     fn push(&mut self, v: T) {
-        let k = self.len >> CHUNK_SHIFT;
-        if k == self.chunks.len() {
-            // (A new chunk made whole past the first: nothing in it moves again.)
-            self.chunks.push(if k == 0 { Vec::new() } else { Vec::with_capacity(CHUNK) });
-        }
-        if let Some(c) = self.chunks.get_mut(k) {
-            if c.len() == c.capacity() {
-                MOVED.with(|m| m.set(m.get() + c.len() as u64));
+        if self.len < Self::CHUNK {
+            let (len, cap) = (self.first.len(), self.first.capacity());
+            if len == cap {
+                // Doubles as a `Vec` would, but never past `CHUNK`.
+                MOVED.with(|m| m.set(m.get() + len as u64));
+                let want = (cap * 2).clamp(4, Self::CHUNK);
+                self.first.reserve_exact(want - len);
             }
-            c.push(v);
-            self.len += 1;
+            self.first.push(v);
+        } else {
+            let k = (self.len - Self::CHUNK) >> Self::SHIFT;
+            if k == self.rest.len() {
+                // (A chunk made whole: nothing in it moves again.)
+                self.rest.push(Vec::with_capacity(Self::CHUNK));
+            }
+            if let Some(c) = self.rest.get_mut(k) {
+                c.push(v);
+            }
         }
+        self.len += 1;
     }
 
     fn truncate(&mut self, n: usize) {
         if n >= self.len {
             return;
         }
-        self.chunks.truncate(n.div_ceil(CHUNK).max(1));
-        let base = (self.chunks.len() - 1) << CHUNK_SHIFT;
-        if let Some(c) = self.chunks.last_mut() {
-            c.truncate(n - base);
+        if n <= Self::CHUNK {
+            self.rest.clear();
+            self.first.truncate(n);
+        } else {
+            let j = n - Self::CHUNK;
+            let keep = j.div_ceil(Self::CHUNK);
+            self.rest.truncate(keep);
+            if let Some(c) = self.rest.last_mut() {
+                c.truncate(j - (keep - 1) * Self::CHUNK);
+            }
         }
         self.len = n;
     }
 
     /// Room past `n` slots given back: the chunks past them, and the first's own.
     fn shrink_to(&mut self, n: usize) {
-        let keep = n.max(self.len).div_ceil(CHUNK).max(1);
-        self.chunks.truncate(keep);
-        if let [first] = &mut self.chunks[..] {
-            first.shrink_to(n);
+        let n = n.max(self.len);
+        if n <= Self::CHUNK {
+            self.rest = Vec::new();
+            self.first.shrink_to(n);
+        } else {
+            self.rest.truncate((n - Self::CHUNK).div_ceil(Self::CHUNK));
+            self.rest.shrink_to_fit();
         }
     }
 
     fn swap(&mut self, a: usize, b: usize) {
-        let (ka, kb) = (a >> CHUNK_SHIFT, b >> CHUNK_SHIFT);
-        let (ia, ib) = (a & (CHUNK - 1), b & (CHUNK - 1));
-        if ka == kb {
-            if let Some(c) = self.chunks.get_mut(ka) {
-                c.swap(ia, ib);
+        if a == b || a >= self.len || b >= self.len {
+            return;
+        }
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        if hi < Self::CHUNK {
+            self.first.swap(lo, hi);
+            return;
+        }
+        let (kh, ih) = ((hi - Self::CHUNK) >> Self::SHIFT, (hi - Self::CHUNK) & (Self::CHUNK - 1));
+        if lo < Self::CHUNK {
+            if let (Some(x), Some(y)) =
+                (self.first.get_mut(lo), self.rest.get_mut(kh).and_then(|c| c.get_mut(ih)))
+            {
+                std::mem::swap(x, y);
             }
             return;
         }
-        let (lo, hi, il, ih) = if ka < kb { (ka, kb, ia, ib) } else { (kb, ka, ib, ia) };
-        let (left, right) = self.chunks.split_at_mut(hi);
+        let (kl, il) = ((lo - Self::CHUNK) >> Self::SHIFT, (lo - Self::CHUNK) & (Self::CHUNK - 1));
+        if kl == kh {
+            if let Some(c) = self.rest.get_mut(kl) {
+                c.swap(il, ih);
+            }
+            return;
+        }
+        let (left, right) = self.rest.split_at_mut(kh);
         if let (Some(x), Some(y)) =
-            (left.get_mut(lo).and_then(|c| c.get_mut(il)), right.first_mut().and_then(|c| c.get_mut(ih)))
+            (left.get_mut(kl).and_then(|c| c.get_mut(il)), right.first_mut().and_then(|c| c.get_mut(ih)))
         {
             std::mem::swap(x, y);
         }
     }
 }
+
+type Items<T> = Chunked<T>;
 
 /// A slab of one object kind.
 pub(crate) struct Slab<T> {
