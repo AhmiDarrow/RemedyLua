@@ -23,9 +23,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            steps: D Dn O L W
+            steps: D Dn O L W X
           - os: windows-2022
-            steps: D
+            steps: D X
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:

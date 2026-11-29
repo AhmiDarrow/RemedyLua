@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-lua"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "remedy-lua-derive",
  "remedy-lua-oracle",
@@ -59,8 +59,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "remedy-lua-cli"
+version = "0.4.0"
+dependencies = [
+ "remedy-lua",
+]
+
+[[package]]
 name = "remedy-lua-derive"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -69,8 +76,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "remedy-lua-lsp"
+version = "0.4.0"
+dependencies = [
+ "remedy-lua",
+ "serde_json",
+]
+
+[[package]]
 name = "remedy-lua-oracle"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
 ]
