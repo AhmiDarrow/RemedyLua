@@ -10,6 +10,13 @@
   and once across glibc's mmap threshold (10 to 14 ms at about 131,000 tables). Slabs now
   grow by chunks of about 4 MiB that never move, on every target (as they already did on
   wasm). A heap of at most one chunk per object kind is read exactly as before.
+- Fuel now covers freeing garbage (GC-P1). The sweep charged a dead object the same as a
+  live one, though freeing it costs about 90 ns against a few for a live one: a full
+  collection of 400,000 dead tables took 36 ms for 0.1M fuel, 38 times the CPU per
+  fuel of plain code, so a script's garbage made the host work for free. A dead object
+  now costs 38 units of collector work (12 for a closure or upvalue), measured to bring
+  every kind to the CPU per fuel of plain code. The collector's pacing is unchanged; only
+  the fuel is. Programs that make a lot of garbage use more fuel than in 0.3.0.
 
 ## [0.3.0] - 2026-11-28
 

@@ -1607,6 +1607,42 @@ fn sec8_s1_a_slab_grows_without_moving_its_objects() {
     }
 }
 
+/// GC-P1: freeing a dead object costs fuel worth its CPU. The sweep charged a dead object
+/// one unit, as a live one, though freeing it takes about 90 ns against a few: a full
+/// collection of 400,000 dead tables cost 0.1M fuel for 36 ms, 38 times plain code's CPU
+/// per fuel. Counted, not timed: the fuel of a collection over `n` dead tables, at least
+/// 9 a table (38 units, 4 to a fuel), and the same under every seed and both paths. The
+/// pacing is not changed: a collection over as many live tables costs what it did.
+#[test]
+fn gc_p1_freeing_garbage_is_charged() {
+    let n = 100_000u64;
+    let mut seen = None;
+    for (fast, seed) in [(true, 1u64), (false, 1), (true, 7), (true, 0xdead_beef)] {
+        let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40).hash_seed(seed), fast);
+        lua.exec(
+            &format!(
+                "collectgarbage() collectgarbage('stop') T = {{}} for i = 1, {n} do T[i] = {{i}} end T = nil"
+            ),
+            "=setup",
+        )
+        .unwrap();
+        lua.exec("collectgarbage()", "=gc").unwrap();
+        let used = (1u64 << 40) - lua.fuel_left();
+        assert!(used >= 9 * n, "fast {fast}, seed {seed}: {used} fuel to free {n} tables");
+        assert_eq!(*seen.get_or_insert(used), used, "fast {fast}, seed {seed}");
+    }
+    // Live: the marking and the one sweep unit each, as before (well under the dead cost).
+    let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40), true);
+    lua.exec(
+        &format!("collectgarbage('stop') T = {{}} for i = 1, {n} do T[i] = {{i}} end collectgarbage()"),
+        "=setup",
+    )
+    .unwrap();
+    lua.exec("collectgarbage()", "=gc").unwrap();
+    let live = (1u64 << 40) - lua.fuel_left();
+    assert!(live < 10 * n, "{live} fuel for {n} live tables");
+}
+
 /// SEC8-F3's churn: 200,000 live tables, a weak-keyed `W`, each iteration a new table
 /// written into both and a collector step every 50, one call of `fuel` at a time (each
 /// stops on it). `X = 42` is the global read between calls.

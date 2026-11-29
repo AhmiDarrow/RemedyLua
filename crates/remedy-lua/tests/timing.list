@@ -304,6 +304,5 @@ sweep5c_open2::probe_far
 sweep6_tables::probe_sizes
 
 [known]
-sweep6::s6gc_2e_a_big_table_is_marked_a_chunk_a_step GC-P1
 
 [known-windows]
