@@ -76,8 +76,9 @@ fn raise(lua: &mut Lua, v: Value, level: i64) -> R {
     if let Value::Str(s) = v
         && level > 0
     {
-        lua.charge_error()?;
         let w = lua.where_(usize::try_from(level).unwrap_or(1));
+        // (After the walk: it charges the levels walked, D2.)
+        lua.charge_error()?;
         if !w.is_empty() {
             // The position must not push a message past the string limit: cut it. Paid
             // for before it is copied.

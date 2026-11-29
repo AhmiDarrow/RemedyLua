@@ -7,12 +7,13 @@ use crate::vm::Lua;
 
 thread_local! {
     /// Bytecode, local-variable entries and constant bytes read to name things in error
-    /// messages since the last `take_work`: charged by `Lua::charge_error`, so an error
-    /// raised over and over at the end of a huge function pays for the scans.
+    /// messages, and activations walked to place them (`Lua::where_`), since the last
+    /// `take_work`: charged by `Lua::charge_error`, so an error raised over and over at the
+    /// end of a huge function, or at a deep level, pays for the scans.
     static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn add_work(n: usize) {
+pub(crate) fn add_work(n: usize) {
     WORK.with(|w| w.set(w.get().saturating_add(n)));
 }
 
