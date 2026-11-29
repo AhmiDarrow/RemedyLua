@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- No more whole-heap copies when the heap grows (SEC8-S2). A slab of objects was one
+  `Vec` natively, and its doubling copied the whole slab wherever `realloc` cannot grow a
+  block in place: every doubling on Windows (30 to 50 ms in one call at a million tables)
+  and once across glibc's mmap threshold (10 to 14 ms at about 131,000 tables). Slabs now
+  grow by chunks of about 4 MiB that never move, on every target (as they already did on
+  wasm). A heap of at most one chunk per object kind is read exactly as before.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added

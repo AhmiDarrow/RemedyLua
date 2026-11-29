@@ -1584,24 +1584,25 @@ fn sec7_g1_start_call_gives_what_call_gives() {
     assert!(b.exec("return 1", "=after").is_ok());
 }
 
-/// SEC8-S1, segmented storage (wasm; here the `segmented-arrays` build, chunks of 1,024): a
-/// slab past its first chunk grows by chunks, its objects never moved (a slab of 2M tables
-/// doubled from 144 to 288 MiB in one `realloc`, a full copy on wasm), and every object is
-/// where it was. Both paths.
-#[cfg(feature = "segmented-arrays")]
+/// SEC8-S1 and SEC8-S2: a slab past its first chunk grows by chunks, its objects never
+/// moved, and every object is where it was. On every target: natively a slab was one `Vec`
+/// whose doubling copied the whole slab where `realloc` cannot grow in place (every doubling
+/// on Windows, 30 to 50 ms in one call at a million tables; once across glibc's mmap
+/// threshold, 10 to 14 ms at 2^17 tables). Counted, not timed: the setup passes the largest
+/// first chunk (2^16 objects), so the growth after it may move nothing. Both paths.
 #[test]
 fn sec8_s1_a_slab_grows_without_moving_its_objects() {
     for fast in [true, false] {
         let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40), fast);
         lua.exec(
-            "T = {} for i = 1, 4096 do T[i] = {i} end S = {} for i = 1, 4096 do S[i] = 's' .. i end",
+            "T = {} for i = 1, 1 << 17 do T[i] = {i} end S = {} for i = 1, 1 << 17 do S[i] = 's' .. i end",
             "=setup",
         )
         .unwrap();
         lua.slab_objects_moved();
-        lua.exec("for i = 4097, 1 << 18 do T[i] = {i} S[i] = 's' .. i end", "=grow").unwrap();
+        lua.exec("for i = (1 << 17) + 1, 1 << 19 do T[i] = {i} S[i] = 's' .. i end", "=grow").unwrap();
         assert_eq!(lua.slab_objects_moved(), 0, "fast {fast}: objects moved");
-        let ok = lua.exec("collectgarbage() for i = 1, 1 << 18 do if T[i][1] ~= i or S[i] ~= 's' .. i then return false end end return true", "=look").unwrap();
+        let ok = lua.exec("collectgarbage() for i = 1, 1 << 19 do if T[i][1] ~= i or S[i] ~= 's' .. i then return false end end return true", "=look").unwrap();
         assert_eq!(ok.first(), Some(&remedy_lua::Value::Bool(true)), "fast {fast}");
     }
 }
