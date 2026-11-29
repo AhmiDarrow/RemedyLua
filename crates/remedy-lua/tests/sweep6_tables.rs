@@ -174,14 +174,18 @@ fn s6t_rehash_at_a_million_keys_is_paid() {
 /// 3.2 to 3.9x beside three million elsewhere), a new string costing the same fuel (4.0)
 /// beside 1.2 million live strings as beside a thousand (4.6). Regrows follow the seed, so
 /// each new string now pays its share by the interner's count (`heap::regrow_share`: 2 at
-/// 2^18 strings, 4 at 2^20): 8.0 beside 1.2 million, the same under every seed; 1.8x and
+/// 2^18 strings, 4 at 2^20): 12.0 beside 1.2 million on 0.3.0 (4.4 beside a thousand), the same under every seed; 1.8x and
 /// 2.1x by `cost_probe`, 1.5x and 1.0x here (1.8 to 2.3x and 1.5x before).
+/// The collector is stopped while the strings are made: since GC-P1 freeing a dead string
+/// is charged too, and how many of them die inside the run follows the heap's pacing (all
+/// of them beside a thousand, few beside 1.2 million), which would swamp the regrow share
+/// this measures. Freeing is held to its own price by `gcp1_*`.
 #[test]
 fn s6t_intern_new_strings_pay_for_regrows() {
     small_stack(|| {
         let src = |live: usize, n: usize| {
             format!(
-                "local L = {{}} for i = 1, {live} do L[i] = 'live' .. i end collectgarbage() \
+                "local L = {{}} for i = 1, {live} do L[i] = 'live' .. i end collectgarbage() collectgarbage('stop') \
                  for i = 1, {n} do local s = 'g' .. i end return #L"
             )
         };
