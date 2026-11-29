@@ -82,6 +82,7 @@ mod heap;
 mod lexer;
 mod number;
 mod parser;
+mod render;
 #[cfg(feature = "serde")]
 mod serde_impl;
 #[cfg(feature = "serde")]
@@ -570,11 +571,28 @@ impl Default for DataLimits {
 pub fn check(source: &[u8], name: &str) -> Vec<Diagnostic> {
     let dialect = Dialect::for_name(name);
     let memory = parser::host_memory(source.len());
-    match parser::parse_within(source, name, dialect, memory) {
+    let mut diags = match parser::parse_within(source, name, dialect, memory) {
         Err(d) => vec![d],
         Ok(block) if dialect == Dialect::RemedyLua => check::check(&block, name, source.len(), memory),
         Ok(_) => Vec::new(),
+    };
+    render::add_hints(&mut diags, source);
+    diags
+}
+
+/// The name written at `at` in a `.rlua` `source` and its type as the checker sees it
+/// there, for editors' hover: `Some((name, type))`, such as `("count", "number")`. A local
+/// (at its declaration or a use) gives its declared or inferred type; a global, `any`.
+/// `None` when nothing named is there, when the source does not parse, when it is not a
+/// `.rlua` file (by `name`), or when the check stops at its bounds. Within the same bounds
+/// as [`check`].
+pub fn type_at(source: &[u8], name: &str, at: Pos) -> Option<(String, String)> {
+    if Dialect::for_name(name) != Dialect::RemedyLua {
+        return None;
     }
+    let memory = parser::host_memory(source.len());
+    let block = parser::parse_within(source, name, Dialect::RemedyLua, memory).ok()?;
+    check::type_at(&block, name, source.len(), memory, at)
 }
 
 /// Re-indents `source` (four spaces a level, normalized spacing at line starts), keeping

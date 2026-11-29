@@ -97,6 +97,7 @@ churn), with full metering on. Per-benchmark numbers and methodology are in
 | [`docs/known-issues.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/docs/known-issues.md) | Open issues, their status and workarounds for hosts. |
 | [`docs/performance.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/docs/performance.md) | Benchmark results against C Lua 5.4.7 and how they were measured. |
 | [`docs/testing.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/docs/testing.md) | How RemedyLua is tested, the C Lua oracle, and the gate. |
+| [`docs/tooling.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/docs/tooling.md) | The `rlua` command (check, run, fmt) and the `rlua-lsp` language server, with editor setup. |
 | [`CHANGELOG.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/CHANGELOG.md) | Releases and known limitations. |
 | [`CONTRIBUTING.md`](https://github.com/AhmiDarrow/RemedyLua/blob/main/CONTRIBUTING.md) | Project rules, building, testing and where the open work is. |
 

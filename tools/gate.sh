@@ -101,6 +101,7 @@ O()  { step O "${ORA[@]}" -- --exact "${ORACLE[@]}"; }
 L()  { step L "${LIB[@]}"; }
 S()  { step S env REMEDYLUA_S3_SECS=1 "${REL[@]}" sweep3_stab::gc_stress_over_the_corpus; }
 W()  { step W node tools/wasm-smoke/smoke.mjs; }
+X()  { step X cargo test -p remedy-lua-cli -p remedy-lua-lsp; }
 
 build() {
   echo "== build ($*)"
@@ -136,8 +137,8 @@ case $TIER in
   front) build all oracle lib wasm; D; O; T; L; W ;;
   core) build all oracle lib release wasm; D; Dn; T; Tn; O; L; S; W ;;
   ci)
-    [ $# -gt 0 ] || set -- D Dn O L W
-    for s in "$@"; do case $s in D | Dn | O | L | W) ;; *) echo "gate ci: $s is not a CI step (D Dn O L W)" >&2; exit 2 ;; esac; done
+    [ $# -gt 0 ] || set -- D Dn O L W X
+    for s in "$@"; do case $s in D | Dn | O | L | W | X) ;; *) echo "gate ci: $s is not a CI step (D Dn O L W X)" >&2; exit 2 ;; esac; done
     builds=(all)
     for s in "$@"; do case $s in O) builds+=(oracle) ;; L) builds+=(lib) ;; W) builds+=(wasm) ;; esac; done
     build "${builds[@]}"

@@ -318,6 +318,26 @@ pub(crate) fn check(block: &Block, chunk: &str, src_len: usize, memory: usize) -
     diags
 }
 
+/// The name at `at` in `block` and its type as the checker sees it there (`type_at`).
+pub(crate) fn type_at(
+    block: &Block,
+    chunk: &str,
+    src_len: usize,
+    memory: usize,
+    at: Pos,
+) -> Option<(String, String)> {
+    let max_steps = 4_000_000u64.saturating_add((src_len as u64).saturating_mul(128));
+    let mut c = Checker::new(chunk, max_steps, memory);
+    c.probe = Some(at);
+    c.run(block);
+    if c.stopped.is_some() {
+        return None;
+    }
+    c = Checker::second(c);
+    c.run(block);
+    c.found
+}
+
 /// One step of `sub`: the answer, or the goals that decide it (all of them, or any).
 type Goals = Result<bool, (bool, Vec<(T, T)>)>;
 
@@ -379,6 +399,9 @@ struct Checker<'a> {
     stopped: Option<&'static str>,
     /// The statement being checked (where a stopped check stopped).
     at: Pos,
+    /// Where `type_at` asks about, and what it found there: the name and its type.
+    probe: Option<Pos>,
+    found: Option<(String, String)>,
 }
 
 impl<'a> Checker<'a> {
@@ -419,7 +442,31 @@ impl<'a> Checker<'a> {
         c.captured = first.captured;
         c.assign_at = first.assign_at;
         c.assign_at.sort_unstable();
+        c.probe = first.probe;
         c
+    }
+
+    /// In the second pass of a `type_at` query: notes `name`'s type `t` when the name,
+    /// written at `pos`, covers the place asked about.
+    fn probe_name(&mut self, name: &str, pos: Pos, t: T) {
+        let Some(at) = self.probe else { return };
+        if self.pass != 2 || at.line != pos.line || at.col < pos.col {
+            return;
+        }
+        let len = u32::try_from(name.len()).unwrap_or(u32::MAX);
+        if at.col - pos.col < len.max(1) {
+            let shown = self.show(t);
+            self.found = Some((name.to_owned(), shown));
+        }
+    }
+
+    /// Notes the type of the local just declared as `name` at `pos` (`probe_name`).
+    fn probe_decl(&mut self, name: &str, pos: Pos) {
+        if self.probe.is_some()
+            && let Some(t) = self.locals.last().map(|l| l.ty)
+        {
+            self.probe_name(name, pos, t);
+        }
     }
 
     // ---- budgets ----
@@ -1692,6 +1739,7 @@ impl<'a> Checker<'a> {
                 let (sig, ann) = self.sig_of(body, None);
                 let v = V::one(sig, ann);
                 self.declare(&n.name, ann.then_some(sig), &v);
+                self.probe_decl(&n.name, n.pos);
                 self.work.push(W::Discard);
                 self.work.push(W::FuncLit(body, None, Some((sig, ann))));
             }
@@ -1755,6 +1803,7 @@ impl<'a> Checker<'a> {
                 self.fit(t, d, &|| format!("local '{name}'"), at);
             }
             self.declare(&n.name, decl, &V::one(t, st));
+            self.probe_decl(&n.name, n.pos);
         }
     }
 
@@ -2069,6 +2118,7 @@ impl<'a> Checker<'a> {
         }
         self.open_scope();
         self.declare(&var.name, decl, &V::one(vt, startv.st));
+        self.probe_decl(&var.name, var.pos);
         self.loop_start(s);
         self.work.push(W::EndScope);
         self.work.push(W::LoopEnd);
@@ -2097,6 +2147,7 @@ impl<'a> Checker<'a> {
                 self.fit(t, d, &|| format!("loop variable '{name}'"), at);
             }
             self.declare(&n.name, decl, &V::one(t, st));
+            self.probe_decl(&n.name, n.pos);
         }
         self.loop_start(s);
         self.work.push(W::EndScope);
@@ -2272,6 +2323,7 @@ impl<'a> Checker<'a> {
             let t = ps.next().unwrap_or(ANY);
             let decl = p.ty.is_some().then_some(t);
             self.declare(&p.name, decl, &V::one(ANY, false));
+            self.probe_decl(&p.name, p.pos);
         }
         self.work.push(W::FuncEnd(b, sig, ann));
         self.work.push(W::EndScope);
@@ -2314,7 +2366,11 @@ impl<'a> Checker<'a> {
             ExprKind::Num(_) => V::one(NUM, false),
             ExprKind::Str(s) => V::one(self.lit(s), false),
             ExprKind::Dots => self.fns.last().and_then(|f| f.va.clone()).unwrap_or_else(V::dynamic),
-            ExprKind::Name(n) => self.name_value(n),
+            ExprKind::Name(n) => {
+                let v = self.name_value(n);
+                self.probe_name(n, e.pos, v.ty);
+                v
+            }
             ExprKind::Func(b) => {
                 self.work.push(W::FuncLit(b, None, None));
                 return;

@@ -25,6 +25,32 @@
   table that holds itself is an error (not a loop), reads stop at `DataLimits::default()`,
   the table made counts against the memory limit, and copies inside a call are charged as
   fuel.
+- `rlua`, the command-line tool (new crate `remedy-lua-cli`; the binary is `rlua`):
+  `rlua check` renders diagnostics rustc style (or `--format json`, `--no-color`) and
+  exits 1 on errors; `rlua run` runs a script under the sandbox limits (`--fuel`,
+  `--memory`, `--time-ms`); `rlua fmt` re-indents (`--check`, `--write`). See
+  `docs/tooling.md`.
+- `rlua-lsp`, a minimal language server (new crate `remedy-lua-lsp`): diagnostics on
+  open/change (full sync)/close and hover types for `.rlua` files, over stdio. Editor
+  setup for Neovim, VS Code and Helix in `docs/tooling.md`.
+- `Diagnostic::render` / `Diagnostic::render_color`: the diagnostic with its source
+  line(s), a gutter and a `^^^` underline of its span (tabs, invalid UTF-8, long lines
+  and multi-line spans handled; never panics).
+- `Diagnostic::hints`, filled by `check`: `tonumber` / `tostring` for string-number
+  mismatches, `//` for float-to-integer, `T?` for nil, "did you mean" (edit distance) for
+  misspelled type names, record fields and names, and the opening keyword and line of an
+  unclosed block. Lua's own messages (`lua_message`, `load`, runtime errors) are
+  unchanged.
+- `remedy_lua::type_at(source, name, pos)`: the name at a position and its type as the
+  checker sees it (for editors' hover).
+- CI: gate step `X` tests the two new crates (Linux and Windows).
+
+### Changed
+
+- `Diagnostic` has a new public field, `hints`. It could not be built outside the crate
+  before (it has a private field), so no outside code can break: struct literals and
+  exhaustive patterns without `..` were already impossible.
+- The workspace version is 0.4.0 (the new crates depend on `remedy-lua` 0.4.0).
 
 ### Fixed
 

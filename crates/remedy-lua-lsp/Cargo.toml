@@ -1,0 +1,23 @@
+[package]
+name = "remedy-lua-lsp"
+description = "A minimal language server for RemedyLua (.rlua/.lua): diagnostics from the gradual type checker and hover types, over stdio."
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["lua", "lsp", "language-server", "typecheck", "remedy"]
+categories = ["development-tools", "text-editors"]
+
+[[bin]]
+name = "rlua-lsp"
+path = "src/main.rs"
+
+[dependencies]
+remedy-lua = { path = "../remedy-lua", version = "0.4.0" }
+serde_json = "1"
+
+[lints]
+workspace = true

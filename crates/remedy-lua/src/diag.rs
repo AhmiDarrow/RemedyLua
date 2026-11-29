@@ -38,6 +38,10 @@ pub struct Diagnostic {
     pub line: u32,
     /// What is wrong, for the person who wrote it.
     pub message: String,
+    /// Suggestions for fixing it ("did you mean `x`?"), for people: [`crate::check`] adds
+    /// them to common mistakes, and [`Diagnostic::render`] shows them. Never part of Lua's
+    /// own message.
+    pub hints: Vec<String>,
     /// The message as bytes when it quotes source that is not UTF-8 (`message` has those
     /// bytes replaced): what Lua's own message holds, as C Lua prints them (S6-FRONT-7).
     raw: Option<Box<[u8]>>,
@@ -52,6 +56,7 @@ impl Diagnostic {
             end: pos,
             line: pos.line,
             message: msg.into(),
+            hints: Vec::new(),
             raw: None,
         }
     }
@@ -64,6 +69,7 @@ impl Diagnostic {
             end: pos,
             line: pos.line,
             message: msg.into(),
+            hints: Vec::new(),
             raw: None,
         }
     }
