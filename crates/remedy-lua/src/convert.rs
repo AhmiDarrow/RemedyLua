@@ -262,7 +262,7 @@ impl FromLua for Data {
 }
 
 /// What copying `d` out moved: 16 bytes a value, plus its strings' bytes.
-fn data_bytes(d: &Data) -> usize {
+pub(crate) fn data_bytes(d: &Data) -> usize {
     let mut n = 0usize;
     let mut stack = vec![d];
     while let Some(d) = stack.pop() {
@@ -489,4 +489,75 @@ tuples! {
     (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8; J 9)
     (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9; K 10)
     (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10; L 11)
+}
+
+// ---- Bare closures ----
+
+/// What a host function made with [`Lua::create_fn`] (or a `#[lua_methods]` method)
+/// returns: anything [`IntoLuaMulti`] is, or a `Result` of one whose error the script sees.
+pub trait HostResult {
+    /// The results, or the error the script sees.
+    fn into_results(self, lua: &mut Lua) -> Result<Vec<Value>, Error>;
+}
+
+impl<T: IntoLuaMulti> HostResult for T {
+    fn into_results(self, lua: &mut Lua) -> Result<Vec<Value>, Error> {
+        self.into_lua_multi(lua)
+    }
+}
+
+impl<T: IntoLuaMulti> HostResult for Result<T, Error> {
+    fn into_results(self, lua: &mut Lua) -> Result<Vec<Value>, Error> {
+        self?.into_lua_multi(lua)
+    }
+}
+
+/// A plain Rust closure or function that can be a host function: `Fn(A, B, ..) -> R` for up
+/// to twelve arguments, each [`FromLua`] (the last may be a [`Variadic`]), returning a
+/// [`HostResult`]. `Args` is the tuple of argument types; it is inferred.
+pub trait HostFunction<Args>: Send + Sync + 'static {
+    /// Converts the arguments, calls the function and converts its results.
+    fn call_host(&self, lua: &mut Lua, args: &[Value]) -> Result<Vec<Value>, Error>;
+}
+
+impl<F, R> HostFunction<()> for F
+where
+    F: Fn() -> R + Send + Sync + 'static,
+    R: HostResult,
+{
+    fn call_host(&self, lua: &mut Lua, _args: &[Value]) -> Result<Vec<Value>, Error> {
+        self().into_results(lua)
+    }
+}
+
+macro_rules! host_functions {
+    ($( ($($a:ident),+) )*) => {$(
+        impl<F, R, $($a,)+> HostFunction<($($a,)+)> for F
+        where
+            F: Fn($($a),+) -> R + Send + Sync + 'static,
+            ($($a,)+): FromLuaMulti,
+            R: HostResult,
+        {
+            #[allow(non_snake_case)]
+            fn call_host(&self, lua: &mut Lua, args: &[Value]) -> Result<Vec<Value>, Error> {
+                let ($($a,)+) = <($($a,)+)>::from_lua_multi(args, lua)?;
+                self($($a),+).into_results(lua)
+            }
+        }
+    )*};
+}
+
+host_functions! {
+    (A)
+    (A, B)
+    (A, B, C)
+    (A, B, C, D)
+    (A, B, C, D, E)
+    (A, B, C, D, E, F1)
+    (A, B, C, D, E, F1, G)
+    (A, B, C, D, E, F1, G, H)
+    (A, B, C, D, E, F1, G, H, I)
+    (A, B, C, D, E, F1, G, H, I, J)
+    (A, B, C, D, E, F1, G, H, I, J, K)
+    (A, B, C, D, E, F1, G, H, I, J, K, L)
 }

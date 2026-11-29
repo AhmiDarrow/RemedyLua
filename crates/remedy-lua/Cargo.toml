@@ -21,17 +21,21 @@ segmented-arrays = []
 # A call from the host that pauses at the end of a poll and resumes (`Lua::start_call`):
 # its signature is not settled yet (SEC7-G1).
 unstable-resumable = []
-# `Serialize` / `Deserialize` for `Data`.
+# `Serialize` / `Deserialize` for `Data`, and serde to and from live tables.
 serde = ["dep:serde"]
+# `#[derive(UserData)]` and `#[lua_methods]` (the `remedy-lua-derive` proc-macro crate).
+derive = ["dep:remedy-lua-derive"]
 
 [package.metadata.docs.rs]
-features = ["serde"]
+features = ["serde", "derive"]
 
 [dependencies]
 serde = { version = "1", optional = true }
+remedy-lua-derive = { path = "../remedy-lua-derive", version = "0.3.0", optional = true }
 
 [dev-dependencies]
 remedy-lua-oracle = { path = "../remedy-lua-oracle" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 
@@ -41,3 +45,7 @@ workspace = true
 [[test]]
 name = "all"
 path = "tests/all/main.rs"
+
+[[example]]
+name = "derive"
+required-features = ["derive"]

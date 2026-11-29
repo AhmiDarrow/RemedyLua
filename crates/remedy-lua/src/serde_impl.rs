@@ -26,7 +26,7 @@ use crate::Data;
 pub const MAX_SERDE_DEPTH: usize = 64;
 
 /// The table's values in key order when its keys are exactly `1..=n`.
-fn as_sequence(pairs: &[(Data, Data)]) -> Option<Vec<&Data>> {
+pub(crate) fn as_sequence(pairs: &[(Data, Data)]) -> Option<Vec<&Data>> {
     let n = pairs.len();
     let mut slots: Vec<Option<&Data>> = vec![None; n];
     for (k, v) in pairs {

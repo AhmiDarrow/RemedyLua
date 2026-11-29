@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Added
+
+- `derive` feature and the new `remedy-lua-derive` crate (proc-macro; syn, quote and
+  proc-macro2 only): `#[derive(UserData)]` with field attributes `#[lua(get)]`,
+  `#[lua(get, set)]`, `#[lua(set)]`, `#[lua(skip)]`, `#[lua(rename = "...")]` and
+  `#[lua(name = "...")]` on the type, and `#[lua_methods]` on an inherent `impl` block,
+  which exposes its `&self` / `&mut self` methods (typed `FromLua` arguments, results
+  `IntoLuaMulti` or `Result<_, Error>`). Fields are hidden unless marked. Wrong argument
+  or field types are C Lua's `bad argument` errors, and assigning an unknown or read-only
+  field is an error, not a silent no-op. The default build still has no dependencies.
+  See "Typed userdata" in `docs/reference.md` and `examples/derive.rs`.
+- The `UserData` trait (also implementable by hand), `Lua::create_typed_userdata` and
+  `Lua::userdata_metatable`: one metatable per state and type with `__index`,
+  `__newindex` and `__name`, everything in it made through the metered allocation paths.
+- Host functions from plain closures: `Lua::create_fn` / `register_fn` take
+  `|a: i64, b: String| -> Result<bool, Error>` style closures or `fn`s (no `&mut Lua`, no
+  tuple), up to twelve arguments, through the new `HostFunction` and `HostResult` traits.
+  Purely additive: `create_typed` and friends are unchanged.
+- `serde` feature: `Lua::to_table_serde` / `from_table_serde` convert Rust types to and
+  from live tables, with serde_json's shapes. Nesting is capped at `MAX_SERDE_DEPTH`, a
+  table that holds itself is an error (not a loop), reads stop at `DataLimits::default()`,
+  the table made counts against the memory limit, and copies inside a call are charged as
+  fuel.
+
 ### Fixed
 
 - No more whole-heap copies when the heap grows (SEC8-S2). A slab of objects was one

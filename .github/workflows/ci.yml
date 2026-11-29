@@ -95,6 +95,14 @@ jobs:
         run: |
           cargo clippy -p remedy-lua --lib --features serde --locked -- -D warnings
           cargo test -p remedy-lua --lib --features serde --locked
+      - name: cargo clippy + test (derive)
+        run: |
+          cargo clippy -p remedy-lua --lib --features serde,derive --locked -- -D warnings
+          cargo clippy -p remedy-lua-derive --all-targets --locked -- -D warnings
+          cargo test -p remedy-lua-derive --locked
+          cargo test -p remedy-lua --features serde,derive --locked --doc
+          cargo test -p remedy-lua --features serde,derive --locked --test all -- host_derive host_fn serde_table
+          cargo run -p remedy-lua --example derive --features derive --locked
   docs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -105,4 +113,4 @@ jobs:
       - name: cargo doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc -p remedy-lua --no-deps --locked --features serde
+        run: cargo doc -p remedy-lua --no-deps --locked --features serde,derive

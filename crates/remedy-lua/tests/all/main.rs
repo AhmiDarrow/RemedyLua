@@ -21,6 +21,11 @@ mod front_proof;
 mod gc_slab;
 #[path = "../host.rs"]
 mod host;
+#[cfg(feature = "derive")]
+#[path = "../host_derive.rs"]
+mod host_derive;
+#[path = "../host_fn.rs"]
+mod host_fn;
 #[path = "../immediates.rs"]
 mod immediates;
 #[path = "../libs_capability.rs"]
@@ -51,6 +56,9 @@ mod residuals;
 mod rlua_types;
 #[path = "../sec_metering.rs"]
 mod sec_metering;
+#[cfg(feature = "serde")]
+#[path = "../serde_table.rs"]
+mod serde_table;
 #[path = "../smoke.rs"]
 mod smoke;
 #[path = "../strings.rs"]
