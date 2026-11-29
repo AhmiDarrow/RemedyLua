@@ -13,7 +13,6 @@ The open issues in RemedyLua 0.3.0. Each has an ID that tests and code comments 
 | SEC8-F2 | low | Clearing the dead part of a thread's stack at the collector's atomic step charges the whole stack even when all of it is live: about a quarter of a fuel per slot on a big live stack. | open |
 | SEG-W2 | info | The worst pause on wasm while a segmented array part grows has not been measured end to end. | open |
 | API-R1 | info | The resumable host call (`Lua::start_call`, feature `unstable-resumable`) has no settled signature. | open: unstable, may change |
-| VER-M1 | medium | Under a small memory cap (seen at 64 to 256 KiB), a loop that only makes garbage (closures, tables) ends with a memory error instead of running out of fuel, and `memory_used` reads past the cap (316,035 of 262,144 bytes for closures). The first collection is the emergency one at the cap; it frees the dead objects into their slab's free slots, which count at the slot size (`Slab::slot_bytes`), more than each object was charged, so freeing garbage raises the account; an allocation is then charged before it takes a free slot's slack, and is refused. Found by the fuzzer (`fuzz_regress::garbage_loops_stay_within_a_small_cap`). | open |
 
 ## SEC8-G3 retention at the memory cap
 

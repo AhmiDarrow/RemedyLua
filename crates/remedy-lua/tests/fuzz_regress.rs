@@ -1,12 +1,12 @@
 //! Regressions from the cargo-fuzz targets (`fuzz/`, `docs/fuzzing.md`), minimized.
 use remedy_lua::{Error, Libs, LimitKind, Limits, Lua};
 
-/// VER-M1 (open, `[known]` in timing.list): a loop that only makes garbage must run until
-/// its fuel ends, and the state must never report more than its memory limit. Under a
-/// small cap the first collection is the emergency one at the cap; it frees every dead
-/// closure into its slab's free slots, which count as resident at the slab's slot size,
-/// more than each object was charged, so the account grows past the cap as garbage is
-/// freed and the next allocation is refused although a free slot could take it.
+/// VER-M1 (fixed): a loop that only makes garbage must run until its fuel ends, and the
+/// state must never report more than its memory limit. Under a small cap the first
+/// collection is the emergency one at the cap; it freed every dead closure into its slab's
+/// free slots, which count as resident at the slab's slot size, more than each object was
+/// charged, so the account grew past the cap as garbage was freed, and the next closure was
+/// refused although a free slot could take it.
 /// Found by the `gen` target (`while ... do pcall(function(...) end) end`).
 #[test]
 fn garbage_loops_stay_within_a_small_cap() {

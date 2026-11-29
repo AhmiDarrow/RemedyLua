@@ -98,6 +98,10 @@
   nothing, as C Lua does.
 - A field named `_ENV` no longer makes a name "global" in error messages (`a._ENV.x` is
   "field 'x'", as in C Lua 5.4.7).
+- Under a small memory cap, a loop that only makes garbage runs until its fuel ends instead
+  of stopping with a memory error, and `memory_used` stays within the cap (VER-M1). Every
+  object kind is now charged at least its slab slot, and a new function counts the free slot
+  it reuses.
 
 ## [0.3.0] - 2026-11-28
 
