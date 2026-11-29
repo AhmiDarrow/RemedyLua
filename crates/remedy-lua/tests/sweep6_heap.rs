@@ -30,7 +30,9 @@ fn status_bytes(key: &str) -> usize {
 }
 
 /// Runs `case` of `child_case` in a child process: (peak resident bytes past the child's
-/// baseline, the case's own report).
+/// baseline, the case's own report). (Its callers measure resident memory through
+/// `/proc`: Linux only, as it is.)
+#[cfg(target_os = "linux")]
 fn in_child(case: &str) -> (usize, String) {
     let _heavy = common::memory_heavy();
     let exe = std::env::current_exe().unwrap();

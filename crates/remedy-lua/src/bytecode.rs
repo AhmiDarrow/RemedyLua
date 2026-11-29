@@ -689,6 +689,10 @@ pub(crate) struct Proto {
 pub(crate) const WINDOW: usize = 256;
 pub(crate) const WIDE_WINDOW: usize = 1 << 15;
 
+/// A prototype's own record: at least its slab slot, which its sweep moves into the slack
+/// (VER-M1: a flat 160 against a 246-byte slot raised `Mem::used` for every dead chunk).
+pub(crate) const PROTO_BASE: usize = crate::heap::at_least(160, crate::heap::Slab::<Proto>::SLOT_BYTES);
+
 impl Proto {
     /// C Lua's `luaK_finish`: in a function that is not vararg and needs nothing closed (no
     /// to-be-closed variable, no local a nested function captures: `needclose`), a return
@@ -735,7 +739,8 @@ impl Proto {
     /// Bytes it holds (for the memory limit; nested functions are prototypes of their
     /// own).
     pub fn mem_size(&self) -> usize {
-        160 + self.code.len() * 12
+        PROTO_BASE
+            + self.code.len() * 12
             + self.lines.len() * 4
             + self.consts.len() * 16
             + self.protos.len() * 4

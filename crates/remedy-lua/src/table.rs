@@ -157,9 +157,10 @@ pub(crate) const NODE_SIZE: usize = 32;
 pub(crate) const SLOT_SIZE: usize = 16;
 // A slot is a `Value` (two words, whatever its tag's width: `value.rs`).
 const _: () = assert!(std::mem::size_of::<Value>() == SLOT_SIZE);
-pub(crate) const TABLE_BASE: usize = 152;
-// The charge covers the table's own slab slot (object, generation and color bytes).
-const _: () = assert!(TABLE_BASE >= std::mem::size_of::<Table>() + 5);
+// The charge covers the table's own slab slot (`Slab::SLOT_BYTES`: the object and its
+// bookkeeping), which its sweep moves into the slack (VER-M1: a flat 152 against a 158-byte
+// slot raised `Mem::used` by 6 bytes for every dead table).
+pub(crate) const TABLE_BASE: usize = crate::heap::at_least(152, crate::heap::Slab::<Table>::SLOT_BYTES);
 /// Bytes an integer-part node takes (a node and its chain link).
 const INODE_SIZE: usize = NODE_SIZE + 4;
 

@@ -44,6 +44,15 @@
 - `remedy_lua::type_at(source, name, pos)`: the name at a position and its type as the
   checker sees it (for editors' hover).
 - CI: gate step `X` tests the two new crates (Linux and Windows).
+- The official PUC-Rio Lua 5.4.7 test suite, run through the public API
+  (`tools/puc-suite.sh`, `examples/puc_suite.rs`, a non-blocking CI workflow): 15 of 27
+  runnable files pass, and every failure is explained in `docs/compat/puc-test-suite.md`.
+- cargo-fuzz targets in `fuzz/` (their own workspace): the lexer, the parser and compiler
+  against the reference front end, the type checker and formatter, compile-and-run under
+  tight limits, and an `arbitrary` generator of valid Lua and `.rlua` programs run with the
+  fast loop on and off. `tools/fuzz.sh`, a weekly workflow, `docs/fuzzing.md`.
+- `docs/determinism.md`: every source of nondeterminism a script can see and how the host
+  fixes it, with a replay test (`tests/determinism.rs`).
 
 ### Changed
 
@@ -83,6 +92,16 @@
   reading past it is the price of never copying the heap. That trade removes stalls of
   30 to 50 ms on Windows; on the GC latency workload the slowest call went from about
   37 ms to 15 ms.
+- A compile-time constant `_ENV` (`local _ENV <const> = 11`) is indexed when the code runs,
+  as in C Lua, instead of being refused when it compiles ("_ENV is a constant").
+- `string.gsub` returns the subject itself (the same string object) when it replaced
+  nothing, as C Lua does.
+- A field named `_ENV` no longer makes a name "global" in error messages (`a._ENV.x` is
+  "field 'x'", as in C Lua 5.4.7).
+- Under a small memory cap, a loop that only makes garbage runs until its fuel ends instead
+  of stopping with a memory error, and `memory_used` stays within the cap (VER-M1). Every
+  object kind is now charged at least its slab slot, and a new function counts the free slot
+  it reuses.
 
 ## [0.3.0] - 2026-11-28
 

@@ -1,0 +1,62 @@
+# Fuzzing RemedyLua with cargo-fuzz (libFuzzer). Its own workspace, outside the main one:
+# the main build, CI and `--locked` never see it. See docs/fuzzing.md and tools/fuzz.sh.
+[package]
+name = "remedy-lua-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+# `front-oracle` exposes the lexer and both front ends (`remedy_lua::__front`).
+remedy-lua = { path = "../crates/remedy-lua", features = ["front-oracle"] }
+
+[lib]
+path = "src/lib.rs"
+test = true
+
+[[bin]]
+name = "lex"
+path = "fuzz_targets/lex.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "check"
+path = "fuzz_targets/check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "run"
+path = "fuzz_targets/run.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gen"
+path = "fuzz_targets/gen.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

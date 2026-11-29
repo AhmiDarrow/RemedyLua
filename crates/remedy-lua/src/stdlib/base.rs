@@ -76,8 +76,9 @@ fn raise(lua: &mut Lua, v: Value, level: i64) -> R {
     if let Value::Str(s) = v
         && level > 0
     {
-        lua.charge_error()?;
         let w = lua.where_(usize::try_from(level).unwrap_or(1));
+        // (After the walk: it charges the levels walked, D2.)
+        lua.charge_error()?;
         if !w.is_empty() {
             // The position must not push a message past the string limit: cut it. Paid
             // for before it is copied.
@@ -697,7 +698,9 @@ fn collectgarbage(lua: &mut Lua, a: Args) -> R {
             lua.ret1(Value::Int(0))
         }
         "count" => {
-            let kb = lua.memory_used() as f64 / 1024.0;
+            // VER-G1: the live objects, as C's `totalbytes` (what a collection lowers); the
+            // free slots kept for reuse count toward the limit (`memory_used`) only.
+            let kb = lua.heap.mem.live() as f64 / 1024.0;
             lua.ret1(Value::Num(kb))
         }
         "step" => {
@@ -719,6 +722,11 @@ fn collectgarbage(lua: &mut Lua, a: Args) -> R {
             let stopped = std::mem::replace(&mut lua.heap.stopped, false);
             let r = (|| -> Result<bool, LuaError> {
                 if kb == 0 {
+                    // True if the cycle ended or began in the step. C answers true only when
+                    // it ended (VER-G2, open in docs/known-issues.md): answered so, the step
+                    // a cycle ends at, which follows how its work splits into steps and so
+                    // the hash seed, decided what a script did next, and its fuel followed the
+                    // seed (s6gc_2e_rebuilds_of_a_table_traversed_in_chunks).
                     // (Called from Lua code, its step ran at the call, `Lua::collect_step`.)
                     if let Some(at) = lua.gc_call_before.take() {
                         return Ok(lua.heap.phase == crate::heap::Phase::Pause || lua.heap.cycle != at);

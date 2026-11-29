@@ -1,0 +1,10 @@
+local n: integer = 0
+local t = {count = 10, s = "a"}
+for i: integer = 1, 10 do
+  if i % 2 == 0 then continue end
+  n += i
+  t.count //= 2
+  t.s ..= "!"
+end
+repeat local k = n; n -= 1; if k > 3 then continue end until n < 0
+return n, t.count, t.s

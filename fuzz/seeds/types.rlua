@@ -1,0 +1,11 @@
+type Point = {x: number, y: number}
+type List = {value: number, next: List?}
+type Fn = (number, ...any) -> (string, any)
+local function area(w: number, h: number): number return w * h end
+local p: Point = {x = 1, y = 2}
+local l: List = {value = 1, next = {value = 2}}
+local m: {[string]: number} = {a = 1}
+local u: string | number | nil = nil
+local f: Fn = function(a: number, ...: any): (string, any) return tostring(a), ... end
+for key: string, value: number in pairs(m) do u = key end
+return area(p.x, p.y), l.next and l.next.value, f(1, 2)

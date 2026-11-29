@@ -1606,7 +1606,7 @@ impl Lua {
             + heap::ALLOC_OVERHEAD;
         let name: Arc<str> = Arc::from(name);
         let v = self.enter(|l| {
-            l.charge_mem(heap::FUNC_BASE + bytes)?;
+            l.charge_mem_reusing(heap::FUNC_BASE + bytes, |h| h.funcs.free_credit())?;
             let r = l.heap.new_func_charged(heap::Func::Host { f: host, name, bytes });
             Ok(Value::Func(r))
         })?;

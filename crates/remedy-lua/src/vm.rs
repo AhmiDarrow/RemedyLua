@@ -760,6 +760,10 @@ pub struct Lua {
     /// `collectgarbage('step')` called from Lua code: its step ran at the call (the cycle
     /// before it), for the function to answer from (`collect_step`, SEC7-G1).
     pub(crate) gc_call_before: Option<u32>,
+    /// While `collect_step` runs the step of a `collectgarbage('step')` call before the
+    /// function is entered: the call's live top (`func + 1 + nargs`, C's `L->top` in it),
+    /// for `clear_dead_stack` (D1).
+    pub(crate) step_call_top: Option<usize>,
     /// The paused instruction was set to run again, its fetch's unit given back: when the
     /// step it paused in ends the call instead (a limit), the unit is taken back, as the
     /// instruction does not run again (SEC7-G1).
@@ -907,6 +911,11 @@ pub(crate) struct HandlerWatch {
 /// 13.4x under the suite's load), most of it from a resume's walk (`resume_refused`), which
 /// still charged a unit per 16 frames; both walks are charged from this one rate.
 const RESUMER_FRAMES_PER_FUEL: usize = 1;
+/// `debug::add_work` units a step of the walk for an error's position costs (`where_`;
+/// `charge_error` charges 16 units a fuel). Measured: a step is about 5 ns, and plain code
+/// about 20 ns a unit of fuel, so 4 steps a fuel; at 1 unit a step, `error(m, 15000)` deep in
+/// a recursion ran at 4x plain code per unit of fuel.
+const WALK_STEP_WORK: usize = 4;
 
 /// C levels C Lua has in use where `xpcall`'s handler first runs from the top of a chunk,
 /// beyond ours (`call_handler`).
@@ -1048,6 +1057,7 @@ impl Lua {
             atomic_deferred: 0,
             pending_start: None,
             gc_call_before: None,
+            step_call_top: None,
             rewound: false,
             err_closing: None,
             nested_pending: None,
@@ -1233,6 +1243,25 @@ impl Lua {
         self.charge_room(n, true)
     }
 
+    /// `charge_mem` for an object about to take a free slab slot, whose bytes (`credit`,
+    /// read again after a collection) are counted in the slack already (`Mem::charge_net`).
+    pub(crate) fn charge_mem_reusing(
+        &mut self,
+        n: usize,
+        credit: impl Fn(&Heap) -> usize,
+    ) -> Result<(), LuaError> {
+        if self.heap.mem.charge_net(n, credit(&self.heap)).is_ok() {
+            return Ok(());
+        }
+        self.emergency_gc()?;
+        if self.heap.mem.charge_net(n, credit(&self.heap)).is_ok()
+            || (self.release_held()? && self.heap.mem.charge_net(n, credit(&self.heap)).is_ok())
+        {
+            return Ok(());
+        }
+        Err(self.memory_error(false))
+    }
+
     fn charge_room(&mut self, n: usize, own: bool) -> Result<(), LuaError> {
         if self.heap.mem.charge(n).is_ok() {
             return Ok(());
@@ -1394,7 +1423,7 @@ impl Lua {
     ) -> Result<Value, LuaError> {
         let up: Box<[Value]> = upvals.into_boxed_slice();
         let size = crate::heap::FUNC_BASE + crate::heap::boxed(up.len() * 16);
-        self.charge_mem(size)?;
+        self.charge_mem_reusing(size, |h| h.funcs.free_credit())?;
         let r = self.heap.new_func_charged(Func::Native { f, upvals: up, name, in_place: 0 });
         let v = Value::Func(r);
         self.hold(v);
@@ -1952,11 +1981,13 @@ impl Lua {
     /// The step of `collectgarbage('step')` called from Lua code, before the function runs
     /// (it answers from `gc_call_before`): what the function's own does, at a step that may
     /// pause (`gc_step_pausable`).
-    fn collect_step(&mut self) -> Result<(), LuaError> {
+    fn collect_step(&mut self, call_top: usize) -> Result<(), LuaError> {
         self.gc_call_before = Some(self.heap.cycle);
         let stopped = std::mem::replace(&mut self.heap.stopped, false);
         self.heap.mem.debt = self.heap.mem.debt.max(crate::heap::STEP_SIZE);
+        self.step_call_top = Some(call_top);
         let r = self.gc_step_pausable();
+        self.step_call_top = None;
         self.heap.stopped = stopped;
         r
     }
@@ -1995,6 +2026,19 @@ impl Lua {
         // value only they hold is garbage, as in C Lua (weak tables see it go).
         let live = if self.native_depth > 0 {
             let mut live = self.ntop;
+            if let Some(&(i, _)) = self.cur.open_upvals.last() {
+                live = live.max(i + 1);
+            }
+            if let Some(&i) = self.cur.tbc.last() {
+                live = live.max(i + 1);
+            }
+            live
+        } else if let Some(top) = self.step_call_top {
+            // D1: the step of `collectgarbage('step')` runs before the function is
+            // entered (`collect_step`), but is the function's: the live stack ends at its
+            // arguments, as inside it. (The caller's locals, open upvalues and
+            // to-be-closed variables are all below the call's slot.)
+            let mut live = top;
             if let Some(&(i, _)) = self.cur.open_upvals.last() {
                 live = live.max(i + 1);
             }
@@ -3766,7 +3810,7 @@ impl Lua {
         // above the level asked for are walked (S6-2: a run of Rust ones in one step).
         let mut back: Option<usize> = None;
         let mut found = String::new();
-        self.walk_activations(&self.cur, self.cur_ref, self.err_closing, None, |run| match run {
+        let steps = self.walk_activations(&self.cur, self.cur_ref, self.err_closing, None, |run| match run {
             Run::Lua(i) => {
                 let b = *back.get_or_insert(level.saturating_sub(1));
                 if b == 0 {
@@ -3781,6 +3825,9 @@ impl Lua {
             Run::C { count, .. } => pass_rust(&mut back, level, count).is_some(),
             Run::Base => pass_rust(&mut back, level, 1).is_some(),
         });
+        // Charged by `charge_error`, with the rest of the message's making (D2), at
+        // `WALK_STEP_WORK` units a step.
+        crate::debug::add_work(steps.saturating_mul(WALK_STEP_WORK));
         found
     }
 
@@ -3836,7 +3883,7 @@ impl Lua {
     /// Walks the activations of thread `ts` (as [`Lua::activations`] lists them) from the
     /// newest, in runs, until `visit` says to stop. Each frame, and each run of Rust
     /// activations, is one step: an error's position (S6-1) costs only the activations
-    /// above the level it asks for.
+    /// above the level it asks for. Returns the steps taken.
     fn walk_activations(
         &self,
         ts: &ThreadState,
@@ -3844,8 +3891,10 @@ impl Lua {
         err_closing: Option<(usize, usize)>,
         extra: Option<(usize, usize, usize)>,
         mut visit: impl FnMut(Run) -> bool,
-    ) {
+    ) -> usize {
         let n = ts.frames.len();
+        // The steps taken (D2): the scan of `native_stack` below, and one a frame passed.
+        let mut steps = self.native_stack.len();
         // The natives in progress on this thread, oldest first: their depth, and their run
         // of activations (the protected calls each sat on, then itself) by slot.
         let mut natives: Vec<(usize, usize, usize)> = self
@@ -3883,6 +3932,7 @@ impl Lua {
         let mut k = natives.len();
         let mut i = n;
         loop {
+            steps += 1;
             // The natives called at depth `i` sit just below frame `i`.
             let mut lo_nat = k;
             while lo_nat > 0 && natives.get(lo_nat - 1).is_some_and(|&(d, ..)| d >= i) {
@@ -3896,11 +3946,11 @@ impl Lua {
                         // The protected call's callee is gone; `pcall` (a Rust activation)
                         // stays.
                         if pcalls(f, false, &mut visit) {
-                            return;
+                            return steps;
                         }
                     } else {
                         if visit(Run::Lua(i)) {
-                            return;
+                            return steps;
                         }
                         // A frame Rust started (`pcall`, a resume) sits on that Rust function;
                         // a metamethod or `__close` the machine called (a continuation, or
@@ -3911,7 +3961,7 @@ impl Lua {
                             && (!matches!(f.kind, FrameKind::Cont(_)) || under_pairs(f.kind))
                             && pcalls(f, true, &mut visit)
                         {
-                            return;
+                            return steps;
                         }
                     }
                 }
@@ -3931,13 +3981,13 @@ impl Lua {
                 };
                 for &(d, slot, count) in natives.get(lo_nat..k).unwrap_or_default().iter().rev() {
                     if keep && d == i && visit(Run::C { slot: Some(slot), count }) {
-                        return;
+                        return steps;
                     }
                 }
             }
             k = lo_nat;
             if i == 0 {
-                return;
+                return steps;
             }
             i -= 1;
         }
@@ -3957,11 +4007,14 @@ impl Lua {
         }
     }
 
-    /// Charges making an error message: the text and its position (a walk over the call
-    /// stack), and the bytecode read to name variables (`debug::take_work`).
+    /// Charges making an error message: the text, its position (the activations `where_`
+    /// walked) and the bytecode read to name variables (both `debug::take_work`). Called
+    /// after the message is made. D2: it charged the whole call stack's depth for the
+    /// position, though the walk stops at the level asked for, so each error caught deep in
+    /// a recursion cost O(depth) fuel for O(1) work (1,029 units an error at 16,000 frames
+    /// against 29 at 10; `calls.lua:160` needed hundreds of millions).
     pub(crate) fn charge_error(&mut self) -> Result<(), LuaError> {
-        let depth = self.cur.frames.len() + self.native_stack.len();
-        self.charge(ERROR_FUEL + ((depth + crate::debug::take_work()) / 16) as u64)
+        self.charge(ERROR_FUEL + (crate::debug::take_work() / 16) as u64)
     }
 
     /// Turns an error into the value scripts see.
@@ -5548,7 +5601,7 @@ impl Lua {
                                         && self.basic_step_call(func, nargs) =>
                                 {
                                     let (nf, name) = (*nf, *name);
-                                    if let Err(e) = call!(self.collect_step()) {
+                                    if let Err(e) = call!(self.collect_step(func + 1 + nargs)) {
                                         save!();
                                         if e.is_pending() {
                                             if let Some(fr) = self.cur.frames.last_mut() {
@@ -5978,8 +6031,9 @@ impl Lua {
                 }
                 Err(None) => return Err(LuaError::msg("internal: no such prototype")),
                 // Not enough memory: collect (or stop at the limit), then make it.
-                Err(Some(size)) => {
-                    self.charge_mem(size)?;
+                Err(Some((size, fresh))) => {
+                    // The free slots it would take counted again after the collection.
+                    self.charge_mem_reusing(size, |h| closure_credit(h, fresh))?;
                     self.heap.mem.release(size);
                 }
             }
@@ -6979,6 +7033,12 @@ pub(crate) fn list_fuel(n: usize) -> u64 {
 /// Open upvalues moved (16 bytes each) per unit of fuel when a new one is put below them.
 const OPEN_SHIFT_PER_FUEL: usize = 32;
 
+/// The slack bytes a new closure making `fresh` upvalues takes back: its function's free
+/// slot and its upvalues' (VER-M1: their bytes are counted in `Mem::used` already).
+fn closure_credit(heap: &Heap, fresh: usize) -> usize {
+    heap.funcs.free_credit() + heap.upvals.free_credit() * fresh.min(heap.upvals.free_len())
+}
+
 pub(crate) fn new_closure(
     heap: &mut Heap,
     open: &mut Vec<(usize, u32)>,
@@ -6987,7 +7047,7 @@ pub(crate) fn new_closure(
     closure: FuncRef,
     base: usize,
     p: usize,
-) -> Result<(Value, u64), Option<usize>> {
+) -> Result<(Value, u64), Option<(usize, usize)>> {
     let child = heap.protos.get(parent).and_then(|pp| pp.protos.get(p)).copied().ok_or(None)?;
     // The upvalue descriptions, copied out (making upvalues below needs the heap mutably):
     // into a buffer on the stack for the common few, without an allocation.
@@ -7018,10 +7078,10 @@ pub(crate) fn new_closure(
     // at 4x plain code per unit. A unit per 8 upvalues, and 2 more per 8 made, charged by
     // both paths from this count, so fuel stays the same either way.
     let mut extra = ((descs.len() + 2 * fresh) / 8) as u64;
-    if !heap.mem.fits(size) {
-        return Err(Some(size));
+    // The function's free slot and the upvalues' (VER-M1: their bytes are counted already).
+    if heap.mem.charge_net(size, closure_credit(heap, fresh)).is_err() {
+        return Err(Some((size, fresh)));
     }
-    let _ = heap.mem.charge(size);
     let mut ups = Vec::with_capacity(descs.len());
     // Open upvalues moved up to make room for new ones (SEC-M6).
     let mut shifted = 0usize;

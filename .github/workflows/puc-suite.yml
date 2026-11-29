@@ -1,0 +1,46 @@
+name: PUC-Rio test suite
+# The official Lua 5.4.7 test suite run through RemedyLua (tools/puc-suite.sh): informational,
+# never blocking. The table is uploaded; docs/compat/puc-test-suite.md explains each failure.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: puc-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUSTUP_TOOLCHAIN: 1.96.0
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+jobs:
+  puc-suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pinned compiler and the Lua 5.4.7 oracle sources
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          curl -fsSLo lua.tar.gz https://www.lua.org/ftp/lua-5.4.7.tar.gz
+          echo '9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30  lua.tar.gz' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lua"
+          mv lua.tar.gz "$RUNNER_TEMP/lua/"
+          (cd "$RUNNER_TEMP/lua" && tar xzf lua.tar.gz && rm lua.tar.gz)
+          echo "LUA_SRC=$RUNNER_TEMP/lua/lua-5.4.7/src" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+      - name: tools/puc-suite.sh
+        env:
+          PUC_CACHE: ${{ runner.temp }}/puc
+        run: |
+          tools/puc-suite.sh target/puc
+          cat target/puc/puc-suite.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: puc-suite
+          path: target/puc

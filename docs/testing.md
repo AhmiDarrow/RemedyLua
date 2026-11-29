@@ -33,6 +33,14 @@ All integration tests are one binary (`tests/all/main.rs`). They include:
   (`--features front-oracle`).
 - **WebAssembly smoke test**: `node tools/wasm-smoke/smoke.mjs` builds for
   `wasm32-unknown-unknown` and runs a script under Node with no imports.
+- **Replay** (`determinism`): with the host's seed and clocks, a script repeats exactly
+  (output, results, fuel, memory). See `docs/determinism.md`.
+
+Outside the gate:
+
+- **The PUC-Rio Lua 5.4.7 test suite**: `tools/puc-suite.sh`, in its own non-blocking CI
+  workflow. Results and every divergence: `docs/compat/puc-test-suite.md`.
+- **cargo-fuzz targets**: `tools/fuzz.sh`, weekly in CI. See `docs/fuzzing.md`.
 
 ## The gate
 
