@@ -762,7 +762,7 @@ pub struct Lua {
     pub(crate) gc_call_before: Option<u32>,
     /// While `collect_step` runs the step of a `collectgarbage('step')` call before the
     /// function is entered: the call's live top (`func + 1 + nargs`, C's `L->top` in it),
-    /// for `clear_dead_stack` (VER-G2).
+    /// for `clear_dead_stack` (D1).
     pub(crate) step_call_top: Option<usize>,
     /// The paused instruction was set to run again, its fetch's unit given back: when the
     /// step it paused in ends the call instead (a limit), the unit is taken back, as the
@@ -1245,7 +1245,11 @@ impl Lua {
 
     /// `charge_mem` for an object about to take a free slab slot, whose bytes (`credit`,
     /// read again after a collection) are counted in the slack already (`Mem::charge_net`).
-    pub(crate) fn charge_mem_reusing(&mut self, n: usize, credit: impl Fn(&Heap) -> usize) -> Result<(), LuaError> {
+    pub(crate) fn charge_mem_reusing(
+        &mut self,
+        n: usize,
+        credit: impl Fn(&Heap) -> usize,
+    ) -> Result<(), LuaError> {
         if self.heap.mem.charge_net(n, credit(&self.heap)).is_ok() {
             return Ok(());
         }
@@ -2030,7 +2034,7 @@ impl Lua {
             }
             live
         } else if let Some(top) = self.step_call_top {
-            // VER-G2: the step of `collectgarbage('step')` runs before the function is
+            // D1: the step of `collectgarbage('step')` runs before the function is
             // entered (`collect_step`), but is the function's: the live stack ends at its
             // arguments, as inside it. (The caller's locals, open upvalues and
             // to-be-closed variables are all below the call's slot.)

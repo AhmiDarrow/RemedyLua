@@ -718,18 +718,22 @@ fn collectgarbage(lua: &mut Lua, a: Args) -> R {
             if kb < 0 {
                 return lua.ret1(Value::Bool(false));
             }
+            let before = lua.heap.cycle;
             let stopped = std::mem::replace(&mut lua.heap.stopped, false);
             let r = (|| -> Result<bool, LuaError> {
                 if kb == 0 {
+                    // True if the cycle ended or began in the step. C answers true only when
+                    // it ended (VER-G2, open in docs/known-issues.md): answered so, the step
+                    // a cycle ends at, which follows how its work splits into steps and so
+                    // the hash seed, decided what a script did next, and its fuel followed the
+                    // seed (s6gc_2e_rebuilds_of_a_table_traversed_in_chunks).
                     // (Called from Lua code, its step ran at the call, `Lua::collect_step`.)
-                    if lua.gc_call_before.take().is_some() {
-                        // VER-G2: true when the step ended the cycle (C: `gcstate == GCSpause`
-                        // after it), not when one only began.
-                        return Ok(lua.heap.phase == crate::heap::Phase::Pause);
+                    if let Some(at) = lua.gc_call_before.take() {
+                        return Ok(lua.heap.phase == crate::heap::Phase::Pause || lua.heap.cycle != at);
                     }
                     lua.heap.mem.debt = lua.heap.mem.debt.max(crate::heap::STEP_SIZE);
                     lua.gc_step()?;
-                    return Ok(lua.heap.phase == crate::heap::Phase::Pause);
+                    return Ok(lua.heap.phase == crate::heap::Phase::Pause || lua.heap.cycle != before);
                 }
                 if lua.heap.blocked > 0 {
                     return Ok(false);

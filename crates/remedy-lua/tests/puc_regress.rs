@@ -84,25 +84,6 @@ fn count_drops_when_steps_collect_garbage() {
     );
 }
 
-/// gc.lua:194 (VER-G2). A basic step (`collectgarbage("step", 0)`) returns true only when
-/// it ends a cycle (the collector left paused, C's `gcstate == GCSpause`). It returned true
-/// when a cycle only began, before anything was freed: the weak table below kept all its
-/// entries after `repeat until collectgarbage("step", 0)`.
-#[test]
-fn basic_step_is_true_only_when_a_cycle_ends() {
-    same(
-        r#"collectgarbage()
-           collectgarbage("stop")
-           local w = setmetatable({}, {__mode = "k"})
-           for i = 1, 100 do w[{}] = true end
-           repeat until collectgarbage("step", 0)
-           local n = 0
-           for _ in pairs(w) do n = n + 1 end
-           collectgarbage("restart")
-           return n"#,
-    );
-}
-
 /// Fuel `program` uses (all libraries, room for a deep recursion).
 fn fuel_of(program: &str) -> u64 {
     use remedy_lua::{Libs, Limits, Lua};

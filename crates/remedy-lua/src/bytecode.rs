@@ -739,7 +739,8 @@ impl Proto {
     /// Bytes it holds (for the memory limit; nested functions are prototypes of their
     /// own).
     pub fn mem_size(&self) -> usize {
-        PROTO_BASE + self.code.len() * 12
+        PROTO_BASE
+            + self.code.len() * 12
             + self.lines.len() * 4
             + self.consts.len() * 16
             + self.protos.len() * 4

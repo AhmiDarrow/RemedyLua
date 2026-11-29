@@ -109,22 +109,26 @@ No file panicked, and no file hit a limit except where D2 says.
   as `Limits::call_depth` or memory allows, and the message handler re-runs it about 216
   times, so the runner caps the depth at 2,000 frames (D2).
 
-## Divergences that remain (reported, not fixed here)
+## Divergences that remain
 
-- **D1, `collectgarbage("step", 0)`** (`gc.lua:194`): it returns true when the basic step
-  *began* a cycle as well as when one ended. C Lua 5.4.7 returns true only when the step
-  leaves the collector paused. C's basic step is big enough to finish a small heap's cycle
-  in one call, and the early `true` copies that return pattern, but no garbage has been
-  freed yet: after `repeat until collectgarbage("step", 0)` the count has not gone down. A
-  real fix sizes the basic step like C's, which changes pacing and fuel, so it is left for a
-  collector change of its own.
-- **D2, errors deep in a protected chain**: an error raised N frames deep costs O(N) fuel and
-  time (the frame walk in error handling is charged, about N/10 units), where C Lua's costs
-  O(1). With deep nesting this is quadratic but always metered: a 4,000-frame `calls.lua:160`
-  needs 200 to 400 million fuel. It is a performance gap, not a hole in the accounting.
-- **VER-M1** (`docs/known-issues.md`, found by the fuzzer): under a small memory cap,
-  garbage-only loops end with a memory error and `memory_used` reads past the cap. It does
-  not show in this suite, which runs with 2 GiB.
+- **D1, `collectgarbage("step", 0)`** (`gc.lua:194`; VER-G2 in `docs/known-issues.md`): it
+  returns true when the basic step *began* a cycle as well as when one ended. C Lua 5.4.7
+  returns true only when the step leaves the collector paused, so after
+  `repeat until collectgarbage("step", 0)` C has freed a small heap's garbage and RemedyLua
+  may not have. Answering as C does was tried and backed out: the step a cycle ends at
+  follows the hash seed, so a script branching on the answer used different fuel under
+  different seeds. The known-issues entry records what a real fix needs.
+
+Fixed on this branch (each with a regression test that fails without the fix):
+
+- **D2, errors deep in a protected chain**: the position of an error was charged for the
+  whole stack depth on every raise; it is now charged for the levels actually walked, so a
+  caught error costs the same at any depth (`tests/puc_regress.rs`).
+- **VER-M1** (found by the fuzzer): under a small memory cap, garbage-only loops ended with a
+  memory error and `memory_used` read past the cap; every object is now charged at least its
+  slab slot (`tests/gc_slab.rs`).
+- **VER-G1**: `collectgarbage("count")` reported the counted memory, free slots included, so
+  a cycle of steps never lowered it; it reports the live objects, as C does.
 
 ## Not covered by the suite as run
 

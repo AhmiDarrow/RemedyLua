@@ -664,7 +664,8 @@ opt-in capabilities, as is `io` over the host's streams (`Libs::IO`); each absen
   lowers; `Lua::memory_used`, what the memory limit counts, also holds the free slots kept
   for reuse); `"step"` (or `n` = 0) runs one step of the collector's own size (at least
   8 KiB of work; C's basic step is bigger, so more calls may be needed) and returns true
-  when it ended the cycle, as C does; a value only a register above the call held is
+  if the cycle ended or began in it (C: only when it ended; VER-G2 in
+  [`known-issues.md`](known-issues.md)); a value only a register above the call held is
   garbage to it, as in C; `"step", n` with `n` > 0 is C's: `n` KiB more debt,
   then steps until that debt and one step size (8 KiB) are worked off, in C's work units
   (single steps of the usual size, each charged as it ends), or the cycle ends, returning
