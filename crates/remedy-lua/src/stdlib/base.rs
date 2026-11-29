@@ -697,7 +697,9 @@ fn collectgarbage(lua: &mut Lua, a: Args) -> R {
             lua.ret1(Value::Int(0))
         }
         "count" => {
-            let kb = lua.memory_used() as f64 / 1024.0;
+            // VER-G1: the live objects, as C's `totalbytes` (what a collection lowers); the
+            // free slots kept for reuse count toward the limit (`memory_used`) only.
+            let kb = lua.heap.mem.live() as f64 / 1024.0;
             lua.ret1(Value::Num(kb))
         }
         "step" => {
@@ -715,17 +717,18 @@ fn collectgarbage(lua: &mut Lua, a: Args) -> R {
             if kb < 0 {
                 return lua.ret1(Value::Bool(false));
             }
-            let before = lua.heap.cycle;
             let stopped = std::mem::replace(&mut lua.heap.stopped, false);
             let r = (|| -> Result<bool, LuaError> {
                 if kb == 0 {
                     // (Called from Lua code, its step ran at the call, `Lua::collect_step`.)
-                    if let Some(at) = lua.gc_call_before.take() {
-                        return Ok(lua.heap.phase == crate::heap::Phase::Pause || lua.heap.cycle != at);
+                    if lua.gc_call_before.take().is_some() {
+                        // VER-G2: true when the step ended the cycle (C: `gcstate == GCSpause`
+                        // after it), not when one only began.
+                        return Ok(lua.heap.phase == crate::heap::Phase::Pause);
                     }
                     lua.heap.mem.debt = lua.heap.mem.debt.max(crate::heap::STEP_SIZE);
                     lua.gc_step()?;
-                    return Ok(lua.heap.phase == crate::heap::Phase::Pause || lua.heap.cycle != before);
+                    return Ok(lua.heap.phase == crate::heap::Phase::Pause);
                 }
                 if lua.heap.blocked > 0 {
                     return Ok(false);
