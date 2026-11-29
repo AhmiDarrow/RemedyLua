@@ -955,7 +955,13 @@ impl<'h> Compiler<'h> {
                         match self.env(t.pos)? {
                             VarRef::Upval(u) => Place::Global(u, k),
                             VarRef::Local(r, _, _) => Place::Index(r, KeyRef::K(k)),
-                            VarRef::Const(_) => return Err(self.err(t.pos, "_ENV is a constant")),
+                            // A constant `_ENV`: loaded and indexed, as C Lua does.
+                            VarRef::Const(env) => {
+                                let r = self.alloc_reg(t.pos)?;
+                                let ke = self.value_const(env, t.pos)?;
+                                self.load_const(ke, r);
+                                Place::Index(r, KeyRef::K(k))
+                            }
                         }
                     }
                 })
@@ -1584,7 +1590,12 @@ impl<'h> Compiler<'h> {
                     match self.env(e.pos)? {
                         VarRef::Upval(u) => self.load_place(&Place::Global(u, k), dst)?,
                         VarRef::Local(r, _, _) => self.load_place(&Place::Index(r, KeyRef::K(k)), dst)?,
-                        VarRef::Const(_) => return Err(self.err(e.pos, "_ENV is a constant")),
+                        // A constant `_ENV`: loaded and indexed, as C Lua does.
+                        VarRef::Const(env) => {
+                            let ke = self.value_const(env, e.pos)?;
+                            self.load_const(ke, dst);
+                            self.load_place(&Place::Index(dst, KeyRef::K(k)), dst)?;
+                        }
                     }
                 }
             },

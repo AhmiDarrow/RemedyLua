@@ -2809,7 +2809,15 @@ impl<'a, 'h> Compiler<'a, 'h> {
                 match self.env(pos)? {
                     VarRef::Upval(u) => Place::Global(u, k),
                     VarRef::Local(r, _, _) => Place::Index(r, KeyRef::K(k)),
-                    VarRef::Const(_) => return Err(self.err(pos, "_ENV is a constant")),
+                    // A compile-time constant `_ENV` (`local _ENV <const> = 11`) is loaded into a
+                    // register and indexed, as C Lua does: an error when the code runs
+                    // ("attempt to index a number value"), not when it compiles.
+                    VarRef::Const(env) => {
+                        let r = self.alloc_reg(pos)?;
+                        let ke = self.value_const(env, pos)?;
+                        self.load_const(ke, r);
+                        Place::Index(r, KeyRef::K(k))
+                    }
                 }
             }
         })
@@ -3322,7 +3330,14 @@ impl<'a, 'h> Compiler<'a, 'h> {
                 match self.env(pos)? {
                     VarRef::Upval(u) => self.load_place(&Place::Global(u, k), dst)?,
                     VarRef::Local(r, _, _) => self.load_place(&Place::Index(r, KeyRef::K(k)), dst)?,
-                    VarRef::Const(_) => return Err(self.err(pos, "_ENV is a constant")),
+                    // A compile-time constant `_ENV` (`local _ENV <const> = 11`) is loaded into a
+                    // register and indexed, as C Lua does: an error when the code runs
+                    // ("attempt to index a number value"), not when it compiles.
+                    VarRef::Const(env) => {
+                        let ke = self.value_const(env, pos)?;
+                        self.load_const(ke, dst);
+                        self.load_place(&Place::Index(dst, KeyRef::K(k)), dst)?;
+                    }
                 }
             }
         }

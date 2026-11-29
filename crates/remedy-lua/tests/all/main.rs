@@ -11,12 +11,16 @@ mod async_host;
 mod compiled_chunk;
 #[path = "../conformance.rs"]
 mod conformance;
+#[path = "../determinism.rs"]
+mod determinism;
 #[path = "../differential.rs"]
 mod differential;
 #[path = "../front_equiv.rs"]
 mod front_equiv;
 #[path = "../front_proof/mod.rs"]
 mod front_proof;
+#[path = "../fuzz_regress.rs"]
+mod fuzz_regress;
 #[path = "../gc_slab.rs"]
 mod gc_slab;
 #[path = "../host.rs"]
@@ -43,6 +47,8 @@ mod perf_numeric;
 mod perf_quicken;
 #[path = "../perf_tables.rs"]
 mod perf_tables;
+#[path = "../puc_regress.rs"]
+mod puc_regress;
 #[path = "../red_team.rs"]
 mod red_team;
 #[path = "../residuals.rs"]

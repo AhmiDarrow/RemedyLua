@@ -304,5 +304,6 @@ sweep5c_open2::probe_far
 sweep6_tables::probe_sizes
 
 [known]
+fuzz_regress::garbage_loops_stay_within_a_small_cap VER-M1
 
 [known-windows]
