@@ -4659,6 +4659,15 @@ impl Heap {
         false
     }
 
+    /// The work units (`step_budget`'s) of C's `incstep` for `debt` bytes of debt: the
+    /// debt and a step size (2^13 bytes) of credit, `(debt / 16 + 2^13 / 16) * stepmul`
+    /// (`WORK2MEM` is 16, a `TValue`). `collectgarbage('step', n)` does it for `n` KiB more
+    /// debt, a basic step (`collectgarbage('step')`) for none (`luaE_setdebt(g, 0)`).
+    pub fn incstep_units(&self, debt: i64) -> usize {
+        let units = (debt.max(0) / 16).saturating_add(STEP_SIZE as i64 / 16).saturating_mul(self.stepmul.max(1) as i64);
+        usize::try_from(units).unwrap_or(usize::MAX)
+    }
+
     /// Work units a step does for the debt accumulated.
     pub fn step_budget(&self) -> usize {
         (self.mem.debt.max(STEP_SIZE).saturating_mul(self.stepmul as isize) / 800).max(64) as usize

@@ -704,48 +704,38 @@ fn collectgarbage(lua: &mut Lua, a: Args) -> R {
             lua.ret1(Value::Num(kb))
         }
         "step" => {
-            // `n` (cast to `int`, as C does) is 0 for one basic step: the collector's own
-            // step, true if the cycle ended or began in it (C's basic step is bigger:
-            // it ends the cycle of a small heap). For `n` > 0, C's `incstep` after `n`
-            // KiB more debt: steps until that debt and a step size of credit are worked
-            // off, `(n * 1024 / 16 + 2^13 / 16) * stepmul` of C's work units, or the cycle
-            // ends; true only when it ended. Counted in steps of the usual size (a step
-            // does `2^13 * stepmul / 800` units), so neither the fuel nor where the loop
-            // stops follows how a cycle's work splits into steps (which follows the hash
-            // seed), and each step is charged as it ends. A negative `n` adds no debt: no
-            // step.
+            // `n` (cast to `int`, as C does) is 0 for a basic step, else `n` KiB more debt:
+            // C's `incstep` either way, steps until `(debt / 16 + 2^13 / 16) * stepmul` of
+            // its work units are done (a basic step has no debt, `luaE_setdebt(g, 0)`) or
+            // the cycle ends, each step's own work taken off (`Lua::gc_steps_worth`), so
+            // where they stop does not follow how the cycle's work splits into steps (which
+            // follows the hash seed); each step is charged as it ends. True only when the
+            // cycle ended (C: `gcstate == GCSpause` after it), not when one only began
+            // (VER-G2: a basic step was one step of ours, true when it began a cycle, so a
+            // small heap's cycle, which one basic step of C's ends, freed nothing by then).
+            // A negative `n` adds no debt: no step.
             let kb = lua.opt_int(a, 1, 0)? as i32;
             if kb < 0 {
                 return lua.ret1(Value::Bool(false));
             }
             let stopped = std::mem::replace(&mut lua.heap.stopped, false);
             let r = (|| -> Result<bool, LuaError> {
-                if kb == 0 {
-                    // (Called from Lua code, its step ran at the call, `Lua::collect_step`.)
-                    if lua.gc_call_before.take().is_some() {
-                        // VER-G2: true when the step ended the cycle (C: `gcstate == GCSpause`
-                        // after it), not when one only began.
-                        return Ok(lua.heap.phase == crate::heap::Phase::Pause);
-                    }
-                    lua.heap.mem.debt = lua.heap.mem.debt.max(crate::heap::STEP_SIZE);
-                    lua.gc_step()?;
-                    return Ok(lua.heap.phase == crate::heap::Phase::Pause);
-                }
+                // (Called from Lua code, a basic step's steps ran at the call,
+                // `Lua::collect_step`, all but what a pause there left.)
+                let from_call = kb == 0 && lua.gc_call_before.take().is_some();
                 if lua.heap.blocked > 0 {
                     return Ok(false);
                 }
-                let debt = i64::from(kb) * 1024 + i64::try_from(lua.heap.mem.debt.max(0)).unwrap_or(i64::MAX);
-                let step = crate::heap::STEP_SIZE as i64;
-                let units = (debt / 16 + step / 16).saturating_mul(800);
-                let steps = units / step + i64::from(units % step != 0);
-                for _ in 0..steps {
-                    lua.heap.mem.debt = crate::heap::STEP_SIZE;
-                    lua.gc_step()?;
-                    if lua.heap.phase == crate::heap::Phase::Pause {
-                        return Ok(true);
-                    }
+                if !from_call {
+                    let debt = if kb == 0 {
+                        0
+                    } else {
+                        i64::from(kb) * 1024 + i64::try_from(lua.heap.mem.debt.max(0)).unwrap_or(i64::MAX)
+                    };
+                    lua.gc_units_left = lua.heap.incstep_units(debt);
                 }
-                Ok(false)
+                lua.gc_steps_worth(false)?;
+                Ok(lua.heap.phase == crate::heap::Phase::Pause)
             })();
             lua.heap.stopped = stopped;
             let done = r?;

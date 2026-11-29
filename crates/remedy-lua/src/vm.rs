@@ -764,6 +764,10 @@ pub struct Lua {
     /// function is entered: the call's live top (`func + 1 + nargs`, C's `L->top` in it),
     /// for `clear_dead_stack` (VER-G2).
     pub(crate) step_call_top: Option<usize>,
+    /// The work units of `collectgarbage('step')` still to do (`gc_steps_worth`): what
+    /// `collect_step` left when it paused, for the function to do (VER-G2), so the work does
+    /// not follow the pause.
+    pub(crate) gc_units_left: usize,
     /// The paused instruction was set to run again, its fetch's unit given back: when the
     /// step it paused in ends the call instead (a limit), the unit is taken back, as the
     /// instruction does not run again (SEC7-G1).
@@ -1058,6 +1062,7 @@ impl Lua {
             pending_start: None,
             gc_call_before: None,
             step_call_top: None,
+            gc_units_left: 0,
             rewound: false,
             err_closing: None,
             nested_pending: None,
@@ -1612,6 +1617,42 @@ impl Lua {
         walked
     }
 
+    /// Collector steps worth `gc_units_left` work units (`Heap::incstep_units`), or until the
+    /// cycle ends (true then): C's `incstep`. Run as steps of the usual size (a step size of
+    /// debt, `Heap::step_budget` units), each taking its nominal budget off what is left, so
+    /// how many run does not follow how the cycle's work splits into them: a step stops
+    /// after the object that passes its budget, which follows the hash seed, and taking off
+    /// each step's measured work made the fuel of a script follow the seed. With `pausable`,
+    /// a step may pause at the end of the host's poll (`gc_step_pausable`), what is left
+    /// kept in `gc_units_left`.
+    pub(crate) fn gc_steps_worth(&mut self, pausable: bool) -> Result<bool, LuaError> {
+        while self.gc_units_left > 0 {
+            self.heap.mem.debt = crate::heap::STEP_SIZE;
+            // (At least a unit, so the loop ends whatever the step multiplier.)
+            let nominal = self.heap.step_budget().max(1);
+            // The call cannot pay for another step: it is charged the fuel it has left and
+            // stops on its fuel limit, as the steps would have ended it. Stepping on, each step
+            // (its budget clamped to 1) still traversed a chunk, owed and not charged: about
+            // 2,500 chunks unpaid in one call, 20 ms past its fuel (S6GC-2e's reproducer), by
+            // an amount that followed the hash seed. Follows the fuel only.
+            if self.gc_allow(self.heap.born.pending()) < nominal {
+                self.gc_units_left = 0;
+                let left = self.call_fuel();
+                self.charge(left as u64)?;
+                self.fuel = -1;
+                self.reserve = 0;
+                return Err(LuaError::Limit(LimitKind::Fuel));
+            }
+            self.gc_units_left = self.gc_units_left.saturating_sub(nominal);
+            if pausable { self.gc_step_pausable() } else { self.gc_step() }?;
+            if self.heap.phase == crate::heap::Phase::Pause {
+                self.gc_units_left = 0;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// One step of collection, paid for by the allocation since the last.
     #[inline]
     pub(crate) fn gc_step(&mut self) -> Result<(), LuaError> {
@@ -1982,7 +2023,9 @@ impl Lua {
         let stopped = std::mem::replace(&mut self.heap.stopped, false);
         self.heap.mem.debt = self.heap.mem.debt.max(crate::heap::STEP_SIZE);
         self.step_call_top = Some(call_top);
-        let r = self.gc_step_pausable();
+        // (Blocked, no step runs: the function answers false.)
+        self.gc_units_left = if self.heap.blocked > 0 { 0 } else { self.heap.incstep_units(0) };
+        let r = self.gc_steps_worth(true).map(|_| ());
         self.step_call_top = None;
         self.heap.stopped = stopped;
         r
