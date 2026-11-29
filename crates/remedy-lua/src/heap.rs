@@ -2454,6 +2454,12 @@ pub(crate) struct Heap {
     /// Slots the atomic phase's traversals have scanned (`traverse_table`): its looks at
     /// the interrupt and the deadline go by them as well as by its work.
     pub(crate) scanned: usize,
+    /// Slots the atomic phase's table traversals scanned past each table's size when the
+    /// cycle started (`Table::slots_at`): paid as the table grew, so never charged again,
+    /// but they bound the atomic step all the same (GC-P2, as `GROWN_SLOT_WORK` does for
+    /// marking: a weak array grown to a million slots during the cycle was traversed in one
+    /// 15 ms step that counted no work).
+    pub(crate) atomic_grown: usize,
     /// The most slots it scanned between two looks since the host last read it
     /// (`Lua::gc_most_slots_between_looks`).
     pub(crate) most_between_looks: usize,
@@ -2473,7 +2479,7 @@ pub(crate) struct Heap {
     pub(crate) step_slots: usize,
     /// The atomic step paused at the end of the host's poll: its counters (work, its next
     /// looks, where its scan count started, its last look), so it goes on as it stood.
-    pub(crate) atomic_saved: Option<[usize; 5]>,
+    pub(crate) atomic_saved: Option<[usize; 6]>,
     pub(crate) pause_ok: bool,
     pub(crate) paused: bool,
     prop_saved: Option<(usize, Prop)>,
@@ -2646,6 +2652,7 @@ impl Heap {
             part_mode: (false, false),
             most_at_once: 0,
             scanned: 0,
+            atomic_grown: 0,
             most_between_looks: 0,
             poll_allow: None,
             poll_start: 0,
@@ -3577,6 +3584,9 @@ impl Heap {
         // reached in, so the hash seed (S6GC-2e by what it held, COV-5 by its size, in the
         // atomic step too). Its growth is paid by the resizes. Charged a part at a time.
         let slots = to.min(snap) - from.min(snap) + if to >= total { snap.saturating_sub(total) } else { 0 };
+        if self.eph_active {
+            self.atomic_grown += (to - from).saturating_sub(to.min(snap) - from.min(snap));
+        }
         let mut work = usize::from(from == 0) + slots * (1 + self.obj_work / 4);
         if wk && !wv {
             // Ephemeron: a value is marked when its key is.
@@ -4025,8 +4035,8 @@ impl Heap {
     pub fn atomic(&mut self, stop: &Stop<'_>, allow: usize) -> Atomic {
         // (Paused at the end of the host's poll: its counters as they stood.)
         let saved = self.atomic_saved.take();
-        let [mut work, mut next, saved_next, saved_scanned, saved_looked] =
-            saved.unwrap_or([0, ATOMIC_CHECK, 0, 0, 0]);
+        let [mut work, mut next, saved_next, saved_scanned, saved_looked, mut pre] =
+            saved.unwrap_or([0, ATOMIC_CHECK, 0, 0, 0, 0]);
         let stage = match self.atomic_stage.take() {
             None => {
                 let again = std::mem::take(&mut self.grayagain);
@@ -4094,7 +4104,9 @@ impl Heap {
                     (self.scanned, self.scanned, next)
                 };
                 while let Some(g) = self.pop_gray() {
+                    let grown = self.atomic_grown;
                     work += self.obj_work + self.traverse(g, None);
+                    pre += (self.atomic_grown - grown) * GROWN_SLOT_WORK;
                     self.poll_objs += 1;
                     let seen = self.scanned.wrapping_sub(scanned);
                     let mut look = false;
@@ -4114,7 +4126,8 @@ impl Heap {
                             return Atomic::TimedOut(work);
                         }
                     }
-                    if work > allow {
+                    // (The grown slots' share bounds the step, uncharged: GC-P2.)
+                    if work + pre > allow {
                         self.atomic_stage = Some(AtomicStage::Mark);
                         return Atomic::Suspended(work);
                     }
@@ -4122,7 +4135,7 @@ impl Heap {
                     // (as it stood, the resume goes on with the next object: SEC7-G1).
                     if look && self.poll_over() && !self.gray_empty() {
                         self.atomic_stage = Some(AtomicStage::Mark);
-                        self.atomic_saved = Some([work, next, mark_next, scanned, looked]);
+                        self.atomic_saved = Some([work, next, mark_next, scanned, looked, pre]);
                         return Atomic::Paused;
                     }
                 }
@@ -4167,7 +4180,7 @@ impl Heap {
                 return Atomic::Suspended(work);
             }
             if look && self.poll_over() && at < weak.len() {
-                self.atomic_saved = Some([work, next, 0, 0, 0]);
+                self.atomic_saved = Some([work, next, 0, 0, 0, 0]);
                 self.atomic_stage = Some(AtomicStage::Clear(weak, at, pos));
                 return Atomic::Paused;
             }

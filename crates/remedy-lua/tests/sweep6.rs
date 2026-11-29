@@ -304,6 +304,57 @@ fn s6gc_2e_the_atomic_phase_stops_at_the_fuel_limit() {
     }
 }
 
+/// GC-P2: the atomic phase traversed a table's slots past its size when the cycle started
+/// (`Table::slots_at`) without counting them: their marking was paid as the table grew, so
+/// they add no fuel, and they did not count toward the step's allowance either. On
+/// `s6gc_2e_a_big_table_is_marked_a_chunk_a_step`'s workload the weak probe array `W`
+/// grows from about 100,000 entries to a million during the cycle, and the atomic phase's
+/// last step scanned 1,083,555 slots at once (14 to 16 ms of a call's CPU against 5 typical,
+/// on 0.3.0 as after the slab change; hidden there behind call 42's copy, SEC8-S2). They
+/// bound the step now at `GROWN_SLOT_WORK` a slot, still uncharged, as for marking
+/// (SEC7-G1): 9 atomic steps of at most 401,408 slots. Counted, not timed; and the steps
+/// fall where the program puts them, the same under every seed and in both loops.
+#[test]
+fn gcp2_the_atomic_step_is_bounded_by_the_grown_slots() {
+    let mut seen = Vec::new();
+    for (fast, seed) in [(true, 7u64), (false, 7), (true, 0xdead_beef), (false, 1)] {
+        let mut lua = state(Limits::default().memory(512 << 20).fuel(1 << 40).hash_seed(seed), fast);
+        lua.exec("T = {} for i = 1, 800000 do T['k' .. i] = {i} end W = setmetatable({}, {__mode = 'v'}) for i = 1, 1 << 21 do W[i] = false end for i = 1 << 21, 1, -1 do W[i] = nil end N = 800000", "=setup").unwrap();
+        let f = lua
+            .load(
+                "local j = 0 while true do j = j + 1 \
+                 local k = 'k' .. (j % 800000 + 1) local v = {j} T[k] = v W[#W + 1] = v \
+                 if j % 7 == 0 then T['k' .. (N + 1)] = {N + 1} N = N + 1 end \
+                 if j % 50 == 0 then collectgarbage('step') end end",
+                "=churn",
+            )
+            .unwrap();
+        lua.set_limits(lua.limits().fuel(200_000));
+        // (A clock that stands still: only the counts are read.)
+        lua.gc_trace(Some(std::sync::Arc::new(|| std::time::Duration::ZERO)), 1 << 20);
+        let mut fuel = Vec::new();
+        for _ in 0..200 {
+            let r = lua.call(f.value(), &[]);
+            assert!(matches!(r, Err(remedy_lua::Error::Limit(remedy_lua::LimitKind::Fuel))), "{r:?}");
+            fuel.push(lua.fuel_left());
+        }
+        let (recs, dropped) = lua.gc_trace_take();
+        assert_eq!(dropped, 0, "the trace's buffer");
+        let atomic: Vec<(u32, u64)> =
+            recs.iter().filter(|r| r.op == remedy_lua::TraceOp::Atomic).map(|r| (r.call, r.slots)).collect();
+        let most = atomic.iter().map(|a| a.1).max().unwrap_or(0);
+        println!("fast {fast}, seed {seed}: {} atomic steps, the most slots in one {most}", atomic.len());
+        assert!(atomic.len() > 1, "fast {fast}, seed {seed}: the atomic phase ran in one step");
+        // A 200,000-unit call's allowance at `GROWN_SLOT_WORK` (2) a slot is about 400,000
+        // slots; it was 1,083,555 in one step.
+        assert!(most <= 450_000, "fast {fast}, seed {seed}: an atomic step scanned {most} slots");
+        seen.push((atomic, fuel));
+    }
+    for s in &seen[1..] {
+        assert_eq!(s, &seen[0], "the atomic steps and the fuel differ between seeds or loops");
+    }
+}
+
 /// Minor page faults this thread has taken (Linux; 0 elsewhere): a call that writes fresh
 /// pages pays for each, about 1 us here and 13 us in the gates' VMs.
 fn minor_faults() -> u64 {

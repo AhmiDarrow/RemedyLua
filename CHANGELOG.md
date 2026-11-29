@@ -17,6 +17,22 @@
   now costs 38 units of collector work (12 for a closure or upvalue), measured to bring
   every kind to the CPU per fuel of plain code. The collector's pacing is unchanged; only
   the fuel is. Programs that make a lot of garbage use more fuel than in 0.3.0.
+- The collector's atomic step is bounded again when tables grew during the cycle (GC-P2).
+  Slots a table grew into while marking was under way were paid for as it grew, so the
+  atomic step charged nothing for them, and it did not count them toward its allowance
+  either: a weak array grown to a million entries during a cycle was scanned in one step,
+  14 to 16 ms inside a 5 ms call. Those slots now bound the step (still without being
+  charged again), as they already did for incremental marking: the same workload's atomic
+  phase runs in 9 steps of at most about 400,000 slots.
+
+### Performance
+
+- Over the whole of this release, against 0.3.0 by instruction count: +0.05% on average
+  across the 21 benchmarks. `binary_trees` (+3.6%) and `string_build` (+2.6%) go past
+  the 2% per-benchmark budget, by choice: they keep heaps bigger than one slab chunk, and
+  reading past it is the price of never copying the heap. That trade removes stalls of
+  30 to 50 ms on Windows; on the GC latency workload the slowest call went from about
+  37 ms to 15 ms.
 
 ## [0.3.0] - 2026-11-28
 
