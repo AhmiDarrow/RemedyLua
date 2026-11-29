@@ -7,14 +7,14 @@
 //! slots are counted now, from the sweep that frees them until they are reused or cut.
 
 use super::common;
-use remedy_lua::{Libs, Limits, Lua};
+use remedy_lua::{Libs, Limits, Lua, Value};
 
 /// Fills to 7/8 of the limit with objects from `make`, keeps only the last one made, and
 /// collects; for each kind in `KINDS` (by name).
 fn fill_script(kinds: &[&str], limit_mib: usize) -> String {
     let mut s = format!(
         "local keep = {{}} local function fill(make) local t = {{}} local n = 0 \
-         while collectgarbage('count') < {} do for j = 1, 1000 do n = n + 1 t[n] = make(n) end end \
+         while used_kib() < {} do for j = 1, 1000 do n = n + 1 t[n] = make(n) end end \
          keep[#keep + 1] = t[n] t = nil collectgarbage() collectgarbage() return n end ",
         limit_mib * 1024 * 7 / 8
     );
@@ -64,6 +64,9 @@ fn child() {
     let mut lua =
         Lua::new(Limits::default().memory(LIMIT_MIB << 20).fuel(1 << 34).hash_seed(seed), Libs::ALL);
     lua.set_fast_loop(fast);
+    // The counted memory, free slots included (what the limit counts, `Lua::memory_used`;
+    // `collectgarbage('count')` counts the live objects only, as C's does: VER-G1).
+    lua.register("used_kib", |l, _| Ok(vec![Value::Int((l.memory_used() >> 10) as i64)])).unwrap();
     let h0 = resident().1;
     lua.exec(&fill_script(&kinds, LIMIT_MIB), "=fill").unwrap();
     let (end_rss, peak) = resident();

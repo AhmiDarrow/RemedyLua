@@ -760,6 +760,10 @@ pub struct Lua {
     /// `collectgarbage('step')` called from Lua code: its step ran at the call (the cycle
     /// before it), for the function to answer from (`collect_step`, SEC7-G1).
     pub(crate) gc_call_before: Option<u32>,
+    /// While `collect_step` runs the step of a `collectgarbage('step')` call before the
+    /// function is entered: the call's live top (`func + 1 + nargs`, C's `L->top` in it),
+    /// for `clear_dead_stack` (VER-G2).
+    pub(crate) step_call_top: Option<usize>,
     /// The paused instruction was set to run again, its fetch's unit given back: when the
     /// step it paused in ends the call instead (a limit), the unit is taken back, as the
     /// instruction does not run again (SEC7-G1).
@@ -1048,6 +1052,7 @@ impl Lua {
             atomic_deferred: 0,
             pending_start: None,
             gc_call_before: None,
+            step_call_top: None,
             rewound: false,
             err_closing: None,
             nested_pending: None,
@@ -1967,11 +1972,13 @@ impl Lua {
     /// The step of `collectgarbage('step')` called from Lua code, before the function runs
     /// (it answers from `gc_call_before`): what the function's own does, at a step that may
     /// pause (`gc_step_pausable`).
-    fn collect_step(&mut self) -> Result<(), LuaError> {
+    fn collect_step(&mut self, call_top: usize) -> Result<(), LuaError> {
         self.gc_call_before = Some(self.heap.cycle);
         let stopped = std::mem::replace(&mut self.heap.stopped, false);
         self.heap.mem.debt = self.heap.mem.debt.max(crate::heap::STEP_SIZE);
+        self.step_call_top = Some(call_top);
         let r = self.gc_step_pausable();
+        self.step_call_top = None;
         self.heap.stopped = stopped;
         r
     }
@@ -2010,6 +2017,19 @@ impl Lua {
         // value only they hold is garbage, as in C Lua (weak tables see it go).
         let live = if self.native_depth > 0 {
             let mut live = self.ntop;
+            if let Some(&(i, _)) = self.cur.open_upvals.last() {
+                live = live.max(i + 1);
+            }
+            if let Some(&i) = self.cur.tbc.last() {
+                live = live.max(i + 1);
+            }
+            live
+        } else if let Some(top) = self.step_call_top {
+            // VER-G2: the step of `collectgarbage('step')` runs before the function is
+            // entered (`collect_step`), but is the function's: the live stack ends at its
+            // arguments, as inside it. (The caller's locals, open upvalues and
+            // to-be-closed variables are all below the call's slot.)
+            let mut live = top;
             if let Some(&(i, _)) = self.cur.open_upvals.last() {
                 live = live.max(i + 1);
             }
@@ -5563,7 +5583,7 @@ impl Lua {
                                         && self.basic_step_call(func, nargs) =>
                                 {
                                     let (nf, name) = (*nf, *name);
-                                    if let Err(e) = call!(self.collect_step()) {
+                                    if let Err(e) = call!(self.collect_step(func + 1 + nargs)) {
                                         save!();
                                         if e.is_pending() {
                                             if let Some(fr) = self.cur.frames.last_mut() {

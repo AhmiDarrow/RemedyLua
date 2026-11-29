@@ -65,3 +65,40 @@ fn env_field_is_not_global() {
         same(p);
     }
 }
+
+/// gc.lua:194 (VER-G1). `collectgarbage("count")` counts the live objects, as C's
+/// `totalbytes`: a cycle that freed garbage lowers it. It reported `memory_used`, which
+/// counts the slabs' free slots too, so a cycle of steps that freed 200 tables left it where
+/// it was (only a full collection, which also cuts the free slots, lowered it).
+#[test]
+fn count_drops_when_steps_collect_garbage() {
+    same(
+        r#"collectgarbage()
+           local a = {}
+           for i = 1, 100 do a[i] = {{}}; local b = {} end
+           local x = collectgarbage("count")
+           collectgarbage("stop")
+           repeat until collectgarbage("step", 10)
+           collectgarbage("restart")
+           return collectgarbage("count") < x"#,
+    );
+}
+
+/// gc.lua:194 (VER-G2). A basic step (`collectgarbage("step", 0)`) returns true only when
+/// it ends a cycle (the collector left paused, C's `gcstate == GCSpause`). It returned true
+/// when a cycle only began, before anything was freed: the weak table below kept all its
+/// entries after `repeat until collectgarbage("step", 0)`.
+#[test]
+fn basic_step_is_true_only_when_a_cycle_ends() {
+    same(
+        r#"collectgarbage()
+           collectgarbage("stop")
+           local w = setmetatable({}, {__mode = "k"})
+           for i = 1, 100 do w[{}] = true end
+           repeat until collectgarbage("step", 0)
+           local n = 0
+           for _ in pairs(w) do n = n + 1 end
+           collectgarbage("restart")
+           return n"#,
+    );
+}
