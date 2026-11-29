@@ -26,6 +26,9 @@ fn main() {
             "--memory" => {
                 limits = limits.memory(args.next().and_then(|s| s.parse().ok()).unwrap_or(64 << 20))
             }
+            "--call-depth" => {
+                limits = limits.call_depth(args.next().and_then(|s| s.parse().ok()).unwrap_or(usize::MAX))
+            }
             "--rlua" => name = "=t.rlua".into(),
             "--ours" => only_ours = true,
             "--stress" => stress = true,
@@ -47,7 +50,10 @@ fn main() {
     let mut lua = Lua::new(limits, libs);
     lua.set_gc_stress(stress);
     lua.set_fast_loop(!(no_fast || std::env::var_os("REMEDYLUA_TEST_NO_FAST_LOOP").is_some()));
-    let ours = match lua.exec(&src, &name) {
+    let r = lua.exec(&src, &name);
+    let (fuel_after, mem_after) = (lua.fuel_left(), lua.memory_used());
+    let sizes_after = lua.internal_sizes();
+    let ours = match r {
         Ok(vals) => {
             let shown: Vec<String> = vals
                 .iter()
@@ -69,7 +75,10 @@ fn main() {
     if !out.is_empty() {
         print!("{out}");
     }
-    let fuel = limits_fuel.saturating_sub(lua.fuel_left());
+    let fuel = limits_fuel.saturating_sub(fuel_after);
+    if mem_after > limits.memory {
+        println!("memory_used {mem_after} > limit {}: {sizes_after:?}", limits.memory);
+    }
     println!("RemedyLua ({:.1} ms, {fuel} fuel) {ours}", start.elapsed().as_secs_f64() * 1000.0);
     if !only_ours {
         let start = std::time::Instant::now();

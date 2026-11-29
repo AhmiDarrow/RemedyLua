@@ -1,0 +1,44 @@
+name: Fuzz
+# cargo-fuzz over the lexer, the parser (against the reference front end), the type checker,
+# compile-and-run under tight limits, and generated programs (docs/fuzzing.md). Weekly and on
+# demand; each target runs briefly. A crash is uploaded as an artifact to replay with
+# `tools/fuzz.sh replay <target> <file>`.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "300"
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [lex, parse, check, run, gen]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: tools/fuzz.sh run ${{ matrix.target }}
+        env:
+          # Generated programs grow with the input: no slow length ramp for `gen`.
+          FUZZ_ARGS: ${{ matrix.target == 'gen' && '-len_control=0' || '' }}
+        run: tools/fuzz.sh run ${{ matrix.target }} "${{ github.event.inputs.seconds || '300' }}"
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}

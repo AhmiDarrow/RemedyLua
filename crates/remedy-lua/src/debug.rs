@@ -161,8 +161,8 @@ pub(crate) fn obj_name(lua: &Lua, p: &Proto, pc: usize, reg: Reg) -> Option<(&'s
 }
 
 /// Whether the table in register `reg` at `pc` is named `_ENV` (C's `isEnv`): a local, an
-/// upvalue (`_ENV.x` loads the upvalue into a register first), a constant or a field of
-/// that name, following `Move`s back. S5C-COR-4: only a local counted, so `_ENV.f()` was
+/// upvalue (`_ENV.x` loads the upvalue into a register first) or a constant of that
+/// name, following `Move`s back; not a field (C Lua 5.4.7's `basicgetobjname`). S5C-COR-4: only a local counted, so `_ENV.f()` was
 /// "field 'f'" where C Lua says "global 'f'". A loop over `Move`s only: no recursion.
 fn reg_is_env(lua: &Lua, p: &Proto, pc: usize, reg: Reg) -> bool {
     let (mut pc, mut reg) = (pc, reg);
@@ -175,9 +175,8 @@ fn reg_is_env(lua: &Lua, p: &Proto, pc: usize, reg: Reg) -> bool {
             Some(Instr::Move { a, b }) if b < a => (pc, reg) = (set, b),
             Some(Instr::GetUpval { u, .. } | Instr::GetSelf { u, .. }) => return upval_name(p, u) == "_ENV",
             Some(Instr::LoadK { k, .. }) => return const_str(lua, p, k as usize).as_deref() == Some("_ENV"),
-            Some(Instr::GetTabUp { k, .. } | Instr::GetTableK { k, .. }) => {
-                return const_str(lua, p, usize::from(k)).as_deref() == Some("_ENV");
-            }
+            // C Lua 5.4.7's `isEnv` names the table with `basicgetobjname` (a local, a move,
+            // an upvalue or a constant), never a field: `a._ENV.x` is "field 'x'".
             _ => return false,
         }
     }

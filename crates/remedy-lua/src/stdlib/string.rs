@@ -485,9 +485,17 @@ fn gsub(lua: &mut Lua, a: Args) -> R {
     // pattern, is not free.
     let mut out = super::OutBuf::new(64);
     let mut steps = 0u64;
-    let r = gsub_into(lua, a, &mut out, &mut steps);
+    let mut changed = false;
+    let r = gsub_into(lua, a, &mut out, &mut steps, &mut changed);
     super::owe(steps / STEPS_PER_FUEL + 1);
     let n = r?;
+    // As C Lua: with nothing replaced (no match, or every function or table result nil
+    // or false) the result is the subject itself, the same string object.
+    if !changed {
+        let s = lua.arg(a, 0);
+        drop(out.into_vec(lua));
+        return lua.ret(&[s, Value::Int(n)]);
+    }
     let b = out.into_vec(lua);
     let r = lua.new_owned(b)?;
     lua.ret(&[r, Value::Int(n)])
@@ -521,6 +529,7 @@ fn gsub_into(
     a: Args,
     out: &mut super::OutBuf,
     steps_total: &mut u64,
+    changed: &mut bool,
 ) -> Result<i64, LuaError> {
     let s = lua.check_str(a, 0)?;
     let p = lua.check_str(a, 1)?;
@@ -605,6 +614,7 @@ fn gsub_into(
                         if calls {
                             break Stop::Call(e);
                         }
+                        *changed = true;
                         let whole = src.get(pos..e).unwrap_or_default();
                         // Reading the replacement: a step per byte (each `%n` is a copy).
                         *steps_total += rs.len() as u64;
@@ -725,8 +735,14 @@ fn gsub_into(
                 // limit was outside the account, in one copy with no look).
                 match v {
                     Value::Nil | Value::Bool(false) => copy_out(lua, out, s, pos, e, limit)?,
-                    Value::Str(r) => copy_out(lua, out, r, 0, usize::MAX, limit)?,
-                    Value::Int(_) | Value::Num(_) => lua.append_stringable(&mut **out, v),
+                    Value::Str(r) => {
+                        *changed = true;
+                        copy_out(lua, out, r, 0, usize::MAX, limit)?
+                    }
+                    Value::Int(_) | Value::Num(_) => {
+                        *changed = true;
+                        lua.append_stringable(&mut **out, v)
+                    }
                     other => {
                         return Err(LuaError::msg(format!(
                             "invalid replacement value (a {})",

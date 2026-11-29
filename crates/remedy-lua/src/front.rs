@@ -19,6 +19,11 @@ fn dialect(name: &str) -> Dialect {
     Dialect::for_name(name)
 }
 
+/// The lexer alone (for the fuzzer, `fuzz/`): how many tokens `src` makes, or its error.
+pub fn lex(src: &[u8], name: &str) -> Result<usize, String> {
+    crate::lexer::Lexer::new(src, name, dialect(name)).tokens().map(|t| t.len()).map_err(|d| diag(&d))
+}
+
 /// The syntax tree the recursive parser makes (printed), or its error.
 pub fn parse_old(src: &[u8], name: &str) -> Result<String, String> {
     crate::front_oracle::parser::parse(src, name, dialect(name))
