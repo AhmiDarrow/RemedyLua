@@ -1267,7 +1267,8 @@ impl Lua {
 
     /// Test probe (SEC8-F7): the collector's work units owed past a call's fuel since the
     /// state was made (charged by its next steps or collection, never dropped), those of
-    /// them a cycle's start charged, and those owed now.
+    /// them a later step repaid first (at a cycle's start, or out of a sweep step's budget),
+    /// and those owed now.
     #[doc(hidden)]
     pub fn gc_owed_probe(&self) -> (u64, u64, u64) {
         (self.gc_owed_probe.0, self.gc_owed_probe.1, (self.gc_mark_over + self.atomic_owed) as u64)
@@ -2051,7 +2052,6 @@ impl Lua {
 
     /// Test probe (segmented storage): the objects slabs' storage moved on this thread since
     /// the last read (none once past a slab's first chunk).
-    #[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
     #[doc(hidden)]
     pub fn slab_objects_moved(&mut self) -> u64 {
         crate::heap::take_moved()

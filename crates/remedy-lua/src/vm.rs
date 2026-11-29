@@ -1793,8 +1793,18 @@ impl Lua {
                         .filter(|_| self.entry > 0)
                         .zip(self.time_limit.as_ref().map(|(clock, _)| clock)),
                 };
-                let (done, w, cut) = self.heap.sweep_step(budget, &stop);
-                work += w;
+                // Work owed from before (a step or collection that ran past its call's fuel,
+                // `gc_mark_over`) is charged first, out of this step's budget, as marking
+                // does: `collector_status` promises the owed fuel is what the next steps
+                // charge before they do more. (Paid only when the next cycle began, a call
+                // owing a whole call's fuel ran a sweep step's new work first.)
+                let over = std::mem::take(&mut self.gc_mark_over);
+                let pay = over.min(budget);
+                work += pay;
+                self.gc_mark_over = over - pay;
+                self.gc_owed_probe.1 += pay as u64;
+                let (done, w, cut) = self.heap.sweep_step(budget - pay, &stop);
+                work += w + std::mem::take(&mut self.heap.freed_work);
                 if cut {
                     // Stopped by the interrupt or the deadline: its work is charged and the
                     // call stops (the sweep goes on at the next step).
@@ -2182,7 +2192,7 @@ impl Lua {
                     };
                     let piece = FULL_GC_CHUNK.min(self.gc_allow(work - charged * WORK_PER_FUEL).max(1));
                     let (done, w, cut) = self.heap.sweep_step(piece, &stop);
-                    work += w;
+                    work += w + std::mem::take(&mut self.heap.freed_work);
                     if cut {
                         self.charge_or_owe(work, &mut charged)?;
                         return Err(LuaError::Limit(self.stop_kind()));

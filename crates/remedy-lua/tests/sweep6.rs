@@ -304,6 +304,57 @@ fn s6gc_2e_the_atomic_phase_stops_at_the_fuel_limit() {
     }
 }
 
+/// GC-P2: the atomic phase traversed a table's slots past its size when the cycle started
+/// (`Table::slots_at`) without counting them: their marking was paid as the table grew, so
+/// they add no fuel, and they did not count toward the step's allowance either. On
+/// `s6gc_2e_a_big_table_is_marked_a_chunk_a_step`'s workload the weak probe array `W`
+/// grows from about 100,000 entries to a million during the cycle, and the atomic phase's
+/// last step scanned 1,083,555 slots at once (14 to 16 ms of a call's CPU against 5 typical,
+/// on 0.3.0 as after the slab change; hidden there behind call 42's copy, SEC8-S2). They
+/// bound the step now at `GROWN_SLOT_WORK` a slot, still uncharged, as for marking
+/// (SEC7-G1): 9 atomic steps of at most 401,408 slots. Counted, not timed; and the steps
+/// fall where the program puts them, the same under every seed and in both loops.
+#[test]
+fn gcp2_the_atomic_step_is_bounded_by_the_grown_slots() {
+    let mut seen = Vec::new();
+    for (fast, seed) in [(true, 7u64), (false, 7), (true, 0xdead_beef), (false, 1)] {
+        let mut lua = state(Limits::default().memory(512 << 20).fuel(1 << 40).hash_seed(seed), fast);
+        lua.exec("T = {} for i = 1, 800000 do T['k' .. i] = {i} end W = setmetatable({}, {__mode = 'v'}) for i = 1, 1 << 21 do W[i] = false end for i = 1 << 21, 1, -1 do W[i] = nil end N = 800000", "=setup").unwrap();
+        let f = lua
+            .load(
+                "local j = 0 while true do j = j + 1 \
+                 local k = 'k' .. (j % 800000 + 1) local v = {j} T[k] = v W[#W + 1] = v \
+                 if j % 7 == 0 then T['k' .. (N + 1)] = {N + 1} N = N + 1 end \
+                 if j % 50 == 0 then collectgarbage('step') end end",
+                "=churn",
+            )
+            .unwrap();
+        lua.set_limits(lua.limits().fuel(200_000));
+        // (A clock that stands still: only the counts are read.)
+        lua.gc_trace(Some(std::sync::Arc::new(|| std::time::Duration::ZERO)), 1 << 20);
+        let mut fuel = Vec::new();
+        for _ in 0..200 {
+            let r = lua.call(f.value(), &[]);
+            assert!(matches!(r, Err(remedy_lua::Error::Limit(remedy_lua::LimitKind::Fuel))), "{r:?}");
+            fuel.push(lua.fuel_left());
+        }
+        let (recs, dropped) = lua.gc_trace_take();
+        assert_eq!(dropped, 0, "the trace's buffer");
+        let atomic: Vec<(u32, u64)> =
+            recs.iter().filter(|r| r.op == remedy_lua::TraceOp::Atomic).map(|r| (r.call, r.slots)).collect();
+        let most = atomic.iter().map(|a| a.1).max().unwrap_or(0);
+        println!("fast {fast}, seed {seed}: {} atomic steps, the most slots in one {most}", atomic.len());
+        assert!(atomic.len() > 1, "fast {fast}, seed {seed}: the atomic phase ran in one step");
+        // A 200,000-unit call's allowance at `GROWN_SLOT_WORK` (2) a slot is about 400,000
+        // slots; it was 1,083,555 in one step.
+        assert!(most <= 450_000, "fast {fast}, seed {seed}: an atomic step scanned {most} slots");
+        seen.push((atomic, fuel));
+    }
+    for s in &seen[1..] {
+        assert_eq!(s, &seen[0], "the atomic steps and the fuel differ between seeds or loops");
+    }
+}
+
 /// Minor page faults this thread has taken (Linux; 0 elsewhere): a call that writes fresh
 /// pages pays for each, about 1 us here and 13 us in the gates' VMs.
 fn minor_faults() -> u64 {
@@ -1584,26 +1635,63 @@ fn sec7_g1_start_call_gives_what_call_gives() {
     assert!(b.exec("return 1", "=after").is_ok());
 }
 
-/// SEC8-S1, segmented storage (wasm; here the `segmented-arrays` build, chunks of 1,024): a
-/// slab past its first chunk grows by chunks, its objects never moved (a slab of 2M tables
-/// doubled from 144 to 288 MiB in one `realloc`, a full copy on wasm), and every object is
-/// where it was. Both paths.
-#[cfg(feature = "segmented-arrays")]
+/// SEC8-S1 and SEC8-S2: a slab past its first chunk grows by chunks, its objects never
+/// moved, and every object is where it was. On every target: natively a slab was one `Vec`
+/// whose doubling copied the whole slab where `realloc` cannot grow in place (every doubling
+/// on Windows, 30 to 50 ms in one call at a million tables; once across glibc's mmap
+/// threshold, 10 to 14 ms at 2^17 tables). Counted, not timed: the setup passes the largest
+/// first chunk (2^16 objects), so the growth after it may move nothing. Both paths.
 #[test]
 fn sec8_s1_a_slab_grows_without_moving_its_objects() {
     for fast in [true, false] {
         let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40), fast);
         lua.exec(
-            "T = {} for i = 1, 4096 do T[i] = {i} end S = {} for i = 1, 4096 do S[i] = 's' .. i end",
+            "T = {} for i = 1, 1 << 17 do T[i] = {i} end S = {} for i = 1, 1 << 17 do S[i] = 's' .. i end",
             "=setup",
         )
         .unwrap();
         lua.slab_objects_moved();
-        lua.exec("for i = 4097, 1 << 18 do T[i] = {i} S[i] = 's' .. i end", "=grow").unwrap();
+        lua.exec("for i = (1 << 17) + 1, 1 << 19 do T[i] = {i} S[i] = 's' .. i end", "=grow").unwrap();
         assert_eq!(lua.slab_objects_moved(), 0, "fast {fast}: objects moved");
-        let ok = lua.exec("collectgarbage() for i = 1, 1 << 18 do if T[i][1] ~= i or S[i] ~= 's' .. i then return false end end return true", "=look").unwrap();
+        let ok = lua.exec("collectgarbage() for i = 1, 1 << 19 do if T[i][1] ~= i or S[i] ~= 's' .. i then return false end end return true", "=look").unwrap();
         assert_eq!(ok.first(), Some(&remedy_lua::Value::Bool(true)), "fast {fast}");
     }
+}
+
+/// GC-P1: freeing a dead object costs fuel worth its CPU. The sweep charged a dead object
+/// one unit, as a live one, though freeing it takes about 90 ns against a few: a full
+/// collection of 400,000 dead tables cost 0.1M fuel for 36 ms, 38 times plain code's CPU
+/// per fuel. Counted, not timed: the fuel of a collection over `n` dead tables, at least
+/// 9 a table (38 units, 4 to a fuel), and the same under every seed and both paths. The
+/// pacing is not changed: a collection over as many live tables costs what it did.
+#[test]
+fn gc_p1_freeing_garbage_is_charged() {
+    let n = 100_000u64;
+    let mut seen = None;
+    for (fast, seed) in [(true, 1u64), (false, 1), (true, 7), (true, 0xdead_beef)] {
+        let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40).hash_seed(seed), fast);
+        lua.exec(
+            &format!(
+                "collectgarbage() collectgarbage('stop') T = {{}} for i = 1, {n} do T[i] = {{i}} end T = nil"
+            ),
+            "=setup",
+        )
+        .unwrap();
+        lua.exec("collectgarbage()", "=gc").unwrap();
+        let used = (1u64 << 40) - lua.fuel_left();
+        assert!(used >= 9 * n, "fast {fast}, seed {seed}: {used} fuel to free {n} tables");
+        assert_eq!(*seen.get_or_insert(used), used, "fast {fast}, seed {seed}");
+    }
+    // Live: the marking and the one sweep unit each, as before (well under the dead cost).
+    let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40), true);
+    lua.exec(
+        &format!("collectgarbage('stop') T = {{}} for i = 1, {n} do T[i] = {{i}} end collectgarbage()"),
+        "=setup",
+    )
+    .unwrap();
+    lua.exec("collectgarbage()", "=gc").unwrap();
+    let live = (1u64 << 40) - lua.fuel_left();
+    assert!(live < 10 * n, "{live} fuel for {n} live tables");
 }
 
 /// SEC8-F3's churn: 200,000 live tables, a weak-keyed `W`, each iteration a new table

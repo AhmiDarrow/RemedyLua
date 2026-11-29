@@ -306,6 +306,3 @@ sweep6_tables::probe_sizes
 [known]
 
 [known-windows]
-sweep6::s6gc_2e_a_big_table_is_marked_a_chunk_a_step SEC8-S2
-sweep6::sec7_g1_growth_report SEC8-S2
-sweep6_gcpart::s6gc_2e_a_step_does_no_more_than_the_call_pays_for SEC8-S2

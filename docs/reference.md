@@ -847,7 +847,8 @@ Start from `Limits::default()` or `unmetered()` and use the setters: the struct 
 
 What costs fuel besides instructions: library work (per byte, element, result or
 comparison, as in [the library](#the-standard-library)), compiling (`load`), the
-collector (1 fuel per 4 units of its work), argument and result lists past 16 values,
+collector (1 fuel per 4 units of its work; a dead object it frees counts as 38 units, 12 for
+a closure or upvalue, as freeing costs far more than passing a live one), argument and result lists past 16 values,
 probing tables' hash chains, each link of an `__index` or `__newindex` chain (2 fuel,
 the string library's methods included), and making error messages. The host's interrupt and time
 limit are read between fuel slices (16,384 steps), wherever a library function charges,

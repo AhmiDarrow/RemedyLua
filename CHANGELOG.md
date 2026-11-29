@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- No more whole-heap copies when the heap grows (SEC8-S2). A slab of objects was one
+  `Vec` natively, and its doubling copied the whole slab wherever `realloc` cannot grow a
+  block in place: every doubling on Windows (30 to 50 ms in one call at a million tables)
+  and once across glibc's mmap threshold (10 to 14 ms at about 131,000 tables). Slabs now
+  grow by chunks of about 4 MiB that never move, on every target (as they already did on
+  wasm). A heap of at most one chunk per object kind is read exactly as before.
+- Fuel now covers freeing garbage (GC-P1). The sweep charged a dead object the same as a
+  live one, though freeing it costs about 90 ns against a few for a live one: a full
+  collection of 400,000 dead tables took 36 ms for 0.1M fuel, 38 times the CPU per
+  fuel of plain code, so a script's garbage made the host work for free. A dead object
+  now costs 38 units of collector work (12 for a closure or upvalue), measured to bring
+  every kind to the CPU per fuel of plain code. The collector's pacing is unchanged; only
+  the fuel is. Programs that make a lot of garbage use more fuel than in 0.3.0.
+- The collector's atomic step is bounded again when tables grew during the cycle (GC-P2).
+  Slots a table grew into while marking was under way were paid for as it grew, so the
+  atomic step charged nothing for them, and it did not count them toward its allowance
+  either: a weak array grown to a million entries during a cycle was scanned in one step,
+  14 to 16 ms inside a 5 ms call. Those slots now bound the step (still without being
+  charged again), as they already did for incremental marking: the same workload's atomic
+  phase runs in 9 steps of at most about 400,000 slots.
+
+### Performance
+
+- Over the whole of this release, against 0.3.0 by instruction count: +0.05% on average
+  across the 21 benchmarks. `binary_trees` (+3.6%) and `string_build` (+2.6%) go past
+  the 2% per-benchmark budget, by choice: they keep heaps bigger than one slab chunk, and
+  reading past it is the price of never copying the heap. That trade removes stalls of
+  30 to 50 ms on Windows; on the GC latency workload the slowest call went from about
+  37 ms to 15 ms.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added

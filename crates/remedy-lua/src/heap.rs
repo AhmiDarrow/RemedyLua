@@ -797,31 +797,39 @@ impl<T> std::ops::Deref for Ahead<T> {
     }
 }
 
-/// A slab's objects: one `Vec` (its growth is the system's `realloc`, which moves a big
-/// one's pages without a copy), or on wasm, where `realloc` copies (19 ms for 32 MiB),
-/// chunks that never move (`Chunked`; natively under the `segmented-arrays` test build).
-#[cfg(not(any(target_family = "wasm", feature = "segmented-arrays")))]
-type Items<T> = Vec<T>;
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
-type Items<T> = Chunked<T>;
-
-/// Objects in chunks of `CHUNK` that never move once full: the first grows as a `Vec`
-/// does up to `CHUNK`, the rest are made at `CHUNK` and filled (SEC8-S1: a slab of 2M
-/// tables doubled from 144 to 288 MiB in one `realloc`, a copy on wasm).
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
+/// A slab's objects, in chunks that never move once made (SEC8-S1, SEC8-S2).
+///
+/// A `Vec` that doubles copies the whole slab when `realloc` cannot grow it in place:
+/// always on Windows (30 to 50 ms in one call at a million tables) and on wasm (19 ms for
+/// 32 MiB), and on glibc once, crossing the mmap threshold (10 to 14 ms at 2^17 tables).
+/// Here the first chunk grows as a `Vec` does, up to `FIRST` objects (about `FIRST_BYTES`,
+/// so its last doubling copies half that), and the rest are made whole, `CHUNK` objects
+/// each, and filled: nothing past the first chunk ever moves.
+///
+/// The first chunk is a field of its own, read directly: a slab of at most `FIRST` objects
+/// (most states) is read exactly as a `Vec` is. A later chunk is an array of a length known
+/// when compiling, so the reach into it needs no bounds check (an index masked to the
+/// chunk), the slab's length aside: a compare, a subtraction, a shift and two loads.
+/// (Chunks as `Vec`s, two bounds checks and the `Option`s between them made binary_trees,
+/// whose tables are past the first chunk, 6.9% more instructions than one `Vec`.)
 pub(crate) struct Chunked<T> {
-    chunks: Vec<Vec<T>>,
+    first: Vec<T>,
+    rest: Vec<Box<[T; CHUNK]>>,
     len: usize,
 }
 
+/// Objects a chunk holds, as a shift: 2^14 (a chunk of tables is 2.4 MB, whose doubling
+/// copy measured 1.0 to 1.4 ms in SEC8-S2's experiment against 1.6 to 7.3 ms for 2^16),
+/// or 2^10 under the `segmented-arrays` test build, so tests reach the later chunks.
+#[cfg(not(feature = "segmented-arrays"))]
+const CHUNK_SHIFT: u32 = 14;
 #[cfg(feature = "segmented-arrays")]
 const CHUNK_SHIFT: u32 = 10;
-#[cfg(all(target_family = "wasm", not(feature = "segmented-arrays")))]
-const CHUNK_SHIFT: u32 = 16;
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
 const CHUNK: usize = 1 << CHUNK_SHIFT;
 
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
+/// Bytes the first chunk holds, about (`Chunked::FIRST`).
+const FIRST_BYTES: usize = 2 << 20;
+
 thread_local! {
     /// Objects a slab's storage moved on this thread (only its first chunk's growth can),
     /// for `Lua::slab_objects_moved`.
@@ -829,15 +837,31 @@ thread_local! {
 }
 
 /// The objects slabs' storage moved since the last call (a test probe).
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
 pub(crate) fn take_moved() -> u64 {
     MOVED.with(std::cell::Cell::take)
 }
 
-#[cfg(any(target_family = "wasm", feature = "segmented-arrays"))]
 impl<T> Chunked<T> {
+    /// Objects the first chunk holds: about `FIRST_BYTES` of them (its last doubling copies
+    /// half that), a multiple of `CHUNK`, at most 2^17 (strings: 2^16; tables: 2^14).
+    #[cfg(not(feature = "segmented-arrays"))]
+    const FIRST: usize = {
+        let size = if std::mem::size_of::<T>() == 0 { 1 } else { std::mem::size_of::<T>() };
+        let n = FIRST_BYTES / size;
+        let s = if n == 0 { 0 } else { n.ilog2() };
+        1 << if s < CHUNK_SHIFT {
+            CHUNK_SHIFT
+        } else if s > 17 {
+            17
+        } else {
+            s
+        }
+    };
+    #[cfg(feature = "segmented-arrays")]
+    const FIRST: usize = CHUNK;
+
     const fn new() -> Self {
-        Chunked { chunks: Vec::new(), len: 0 }
+        Chunked { first: Vec::new(), rest: Vec::new(), len: 0 }
     }
 
     #[inline]
@@ -846,33 +870,107 @@ impl<T> Chunked<T> {
     }
 
     fn capacity(&self) -> usize {
-        match self.chunks.split_first() {
-            Some((first, rest)) => first.capacity() + rest.len() * CHUNK,
-            None => 0,
-        }
+        self.first.capacity() + self.rest.len() * CHUNK
     }
 
     #[inline]
     fn get(&self, i: usize) -> Option<&T> {
-        self.chunks.get(i >> CHUNK_SHIFT)?.get(i & (CHUNK - 1))
+        match self.first.get(i) {
+            Some(x) => Some(x),
+            None => self.get_rest(i),
+        }
+    }
+
+    /// Slot `i` past the first chunk. (When there is a later chunk the first is full, so
+    /// `i - FIRST` does not wrap for any `i` under the length.)
+    #[inline]
+    fn get_rest(&self, i: usize) -> Option<&T> {
+        if i >= self.len {
+            return None;
+        }
+        let j = i.wrapping_sub(Self::FIRST);
+        self.rest.get(j >> CHUNK_SHIFT)?.get(j & (CHUNK - 1))
     }
 
     #[inline]
     fn get_mut(&mut self, i: usize) -> Option<&mut T> {
-        self.chunks.get_mut(i >> CHUNK_SHIFT)?.get_mut(i & (CHUNK - 1))
+        if i < self.first.len() {
+            return self.first.get_mut(i);
+        }
+        if i >= self.len {
+            return None;
+        }
+        let j = i.wrapping_sub(Self::FIRST);
+        self.rest.get_mut(j >> CHUNK_SHIFT)?.get_mut(j & (CHUNK - 1))
+    }
+
+    fn swap(&mut self, a: usize, b: usize) {
+        if a == b || a >= self.len || b >= self.len {
+            return;
+        }
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        let f = Self::FIRST;
+        if hi < f {
+            self.first.swap(lo, hi);
+            return;
+        }
+        let (kh, ih) = ((hi - f) >> CHUNK_SHIFT, (hi - f) & (CHUNK - 1));
+        if lo < f {
+            if let (Some(x), Some(y)) =
+                (self.first.get_mut(lo), self.rest.get_mut(kh).and_then(|c| c.get_mut(ih)))
+            {
+                std::mem::swap(x, y);
+            }
+            return;
+        }
+        let (kl, il) = ((lo - f) >> CHUNK_SHIFT, (lo - f) & (CHUNK - 1));
+        if kl == kh {
+            if let Some(c) = self.rest.get_mut(kl) {
+                c.swap(il, ih);
+            }
+            return;
+        }
+        let (left, right) = self.rest.split_at_mut(kh);
+        if let (Some(x), Some(y)) =
+            (left.get_mut(kl).and_then(|c| c.get_mut(il)), right.first_mut().and_then(|c| c.get_mut(ih)))
+        {
+            std::mem::swap(x, y);
+        }
+    }
+}
+
+impl<T: Default> Chunked<T> {
+    /// A later chunk, whole, every slot empty (its pages touched once, as the slots it
+    /// holds would be by the objects made in them).
+    fn new_chunk() -> Option<Box<[T; CHUNK]>> {
+        let v: Vec<T> = std::iter::repeat_with(T::default).take(CHUNK).collect();
+        v.into_boxed_slice().try_into().ok()
     }
 
     fn push(&mut self, v: T) {
-        let k = self.len >> CHUNK_SHIFT;
-        if k == self.chunks.len() {
-            // (A new chunk made whole past the first: nothing in it moves again.)
-            self.chunks.push(if k == 0 { Vec::new() } else { Vec::with_capacity(CHUNK) });
-        }
-        if let Some(c) = self.chunks.get_mut(k) {
-            if c.len() == c.capacity() {
-                MOVED.with(|m| m.set(m.get() + c.len() as u64));
+        if self.len < Self::FIRST {
+            let (len, cap) = (self.first.len(), self.first.capacity());
+            if len == cap {
+                // Doubles as a `Vec` would, but never past `FIRST`.
+                MOVED.with(|m| m.set(m.get() + len as u64));
+                let want = (cap * 2).clamp(4, Self::FIRST);
+                self.first.reserve_exact(want - len);
             }
-            c.push(v);
+            self.first.push(v);
+            self.len += 1;
+            return;
+        }
+        let j = self.len - Self::FIRST;
+        let k = j >> CHUNK_SHIFT;
+        if k == self.rest.len() {
+            // (A chunk made whole: nothing in it moves again.)
+            match Self::new_chunk() {
+                Some(c) => self.rest.push(c),
+                None => return,
+            }
+        }
+        if let Some(slot) = self.rest.get_mut(k).and_then(|c| c.get_mut(j & (CHUNK - 1))) {
+            *slot = v;
             self.len += 1;
         }
     }
@@ -881,41 +979,46 @@ impl<T> Chunked<T> {
         if n >= self.len {
             return;
         }
-        self.chunks.truncate(n.div_ceil(CHUNK).max(1));
-        let base = (self.chunks.len() - 1) << CHUNK_SHIFT;
-        if let Some(c) = self.chunks.last_mut() {
-            c.truncate(n - base);
+        if n <= Self::FIRST {
+            self.rest.clear();
+            self.first.truncate(n);
+        } else {
+            let (j, old) = (n - Self::FIRST, self.len - Self::FIRST);
+            let keep = j.div_ceil(CHUNK);
+            self.rest.truncate(keep);
+            // The cut objects in the last chunk kept are dropped (their slots empty again).
+            let base = (keep - 1) * CHUNK;
+            if let Some(c) = self.rest.last_mut() {
+                let to = (old - base).min(CHUNK);
+                for x in c.iter_mut().take(to).skip(j - base) {
+                    *x = T::default();
+                }
+            }
         }
         self.len = n;
     }
 
     /// Room past `n` slots given back: the chunks past them, and the first's own.
     fn shrink_to(&mut self, n: usize) {
-        let keep = n.max(self.len).div_ceil(CHUNK).max(1);
-        self.chunks.truncate(keep);
-        if let [first] = &mut self.chunks[..] {
-            first.shrink_to(n);
-        }
-    }
-
-    fn swap(&mut self, a: usize, b: usize) {
-        let (ka, kb) = (a >> CHUNK_SHIFT, b >> CHUNK_SHIFT);
-        let (ia, ib) = (a & (CHUNK - 1), b & (CHUNK - 1));
-        if ka == kb {
-            if let Some(c) = self.chunks.get_mut(ka) {
-                c.swap(ia, ib);
-            }
-            return;
-        }
-        let (lo, hi, il, ih) = if ka < kb { (ka, kb, ia, ib) } else { (kb, ka, ib, ia) };
-        let (left, right) = self.chunks.split_at_mut(hi);
-        if let (Some(x), Some(y)) =
-            (left.get_mut(lo).and_then(|c| c.get_mut(il)), right.first_mut().and_then(|c| c.get_mut(ih)))
-        {
-            std::mem::swap(x, y);
+        let n = n.max(self.len);
+        if n <= Self::FIRST {
+            self.rest = Vec::new();
+            self.first.shrink_to(n);
+        } else {
+            self.rest.truncate((n - Self::FIRST).div_ceil(CHUNK));
+            self.rest.shrink_to_fit();
         }
     }
 }
+
+type Items<T> = Chunked<T>;
+
+/// Fuel work a dead object's sweep costs past its unit (GC-P1, `Heap::freed_work`),
+/// measured as CPU per fuel against plain code (about 6 to 9 ns a unit): a small table
+/// about 90 ns to free, a string 60 to 80. Closures and upvalues, which hold no buffer of
+/// their own to give back, about 20 (`SWEEP_FREE_EXTRA_SMALL`).
+pub(crate) const SWEEP_FREE_EXTRA: usize = 37;
+pub(crate) const SWEEP_FREE_EXTRA_SMALL: usize = 11;
 
 /// A slab of one object kind.
 pub(crate) struct Slab<T> {
@@ -2296,6 +2399,9 @@ pub(crate) struct Heap {
     /// Drain by kind and slab index once the active scan and the stack are done.
     ordered_gray: Box<OrderedGray>,
     pub born: Born,
+    /// Fuel work the sweep owes for the dead objects it freed, past their pacing unit
+    /// (`SWEEP_FREE_EXTRA` each, GC-P1): charged with the step's work, never paced.
+    pub(crate) freed_work: usize,
     pub grayagain: Vec<Gray>,
     /// Weak tables met while marking: (table, weak keys, weak values).
     weak: Vec<(u32, bool, bool)>,
@@ -2348,6 +2454,12 @@ pub(crate) struct Heap {
     /// Slots the atomic phase's traversals have scanned (`traverse_table`): its looks at
     /// the interrupt and the deadline go by them as well as by its work.
     pub(crate) scanned: usize,
+    /// Slots the atomic phase's table traversals scanned past each table's size when the
+    /// cycle started (`Table::slots_at`): paid as the table grew, so never charged again,
+    /// but they bound the atomic step all the same (GC-P2, as `GROWN_SLOT_WORK` does for
+    /// marking: a weak array grown to a million slots during the cycle was traversed in one
+    /// 15 ms step that counted no work).
+    pub(crate) atomic_grown: usize,
     /// The most slots it scanned between two looks since the host last read it
     /// (`Lua::gc_most_slots_between_looks`).
     pub(crate) most_between_looks: usize,
@@ -2367,7 +2479,7 @@ pub(crate) struct Heap {
     pub(crate) step_slots: usize,
     /// The atomic step paused at the end of the host's poll: its counters (work, its next
     /// looks, where its scan count started, its last look), so it goes on as it stood.
-    pub(crate) atomic_saved: Option<[usize; 5]>,
+    pub(crate) atomic_saved: Option<[usize; 6]>,
     pub(crate) pause_ok: bool,
     pub(crate) paused: bool,
     prop_saved: Option<(usize, Prop)>,
@@ -2518,6 +2630,7 @@ impl Heap {
             gray: Vec::new(),
             ordered_gray: Default::default(),
             born: Born::default(),
+            freed_work: 0,
             grayagain: Vec::new(),
             weak: Vec::new(),
             sweep: (0, 0),
@@ -2539,6 +2652,7 @@ impl Heap {
             part_mode: (false, false),
             most_at_once: 0,
             scanned: 0,
+            atomic_grown: 0,
             most_between_looks: 0,
             poll_allow: None,
             poll_start: 0,
@@ -3470,6 +3584,9 @@ impl Heap {
         // reached in, so the hash seed (S6GC-2e by what it held, COV-5 by its size, in the
         // atomic step too). Its growth is paid by the resizes. Charged a part at a time.
         let slots = to.min(snap) - from.min(snap) + if to >= total { snap.saturating_sub(total) } else { 0 };
+        if self.eph_active {
+            self.atomic_grown += (to - from).saturating_sub(to.min(snap) - from.min(snap));
+        }
         let mut work = usize::from(from == 0) + slots * (1 + self.obj_work / 4);
         if wk && !wv {
             // Ephemeron: a value is marked when its key is.
@@ -3918,8 +4035,8 @@ impl Heap {
     pub fn atomic(&mut self, stop: &Stop<'_>, allow: usize) -> Atomic {
         // (Paused at the end of the host's poll: its counters as they stood.)
         let saved = self.atomic_saved.take();
-        let [mut work, mut next, saved_next, saved_scanned, saved_looked] =
-            saved.unwrap_or([0, ATOMIC_CHECK, 0, 0, 0]);
+        let [mut work, mut next, saved_next, saved_scanned, saved_looked, mut pre] =
+            saved.unwrap_or([0, ATOMIC_CHECK, 0, 0, 0, 0]);
         let stage = match self.atomic_stage.take() {
             None => {
                 let again = std::mem::take(&mut self.grayagain);
@@ -3987,7 +4104,9 @@ impl Heap {
                     (self.scanned, self.scanned, next)
                 };
                 while let Some(g) = self.pop_gray() {
+                    let grown = self.atomic_grown;
                     work += self.obj_work + self.traverse(g, None);
+                    pre += (self.atomic_grown - grown) * GROWN_SLOT_WORK;
                     self.poll_objs += 1;
                     let seen = self.scanned.wrapping_sub(scanned);
                     let mut look = false;
@@ -4007,7 +4126,8 @@ impl Heap {
                             return Atomic::TimedOut(work);
                         }
                     }
-                    if work > allow {
+                    // (The grown slots' share bounds the step, uncharged: GC-P2.)
+                    if work + pre > allow {
                         self.atomic_stage = Some(AtomicStage::Mark);
                         return Atomic::Suspended(work);
                     }
@@ -4015,7 +4135,7 @@ impl Heap {
                     // (as it stood, the resume goes on with the next object: SEC7-G1).
                     if look && self.poll_over() && !self.gray_empty() {
                         self.atomic_stage = Some(AtomicStage::Mark);
-                        self.atomic_saved = Some([work, next, mark_next, scanned, looked]);
+                        self.atomic_saved = Some([work, next, mark_next, scanned, looked, pre]);
                         return Atomic::Paused;
                     }
                 }
@@ -4060,7 +4180,7 @@ impl Heap {
                 return Atomic::Suspended(work);
             }
             if look && self.poll_over() && at < weak.len() {
-                self.atomic_saved = Some([work, next, 0, 0, 0]);
+                self.atomic_saved = Some([work, next, 0, 0, 0, 0]);
                 self.atomic_stage = Some(AtomicStage::Clear(weak, at, pos));
                 return Atomic::Paused;
             }
@@ -4349,12 +4469,13 @@ impl Heap {
     /// from the interner walks its run, S5GC-3).
     fn sweep_one(&mut self, slab: u8, i: usize) -> usize {
         macro_rules! sweep {
-            ($s:expr, $size:expr) => {{
+            ($s:expr, $size:expr, $extra:expr) => {{
                 if $s.color.get(i) == Some(&FREE) {
                     return 0;
                 }
                 match $s.color.get(i).copied() {
                     Some(WHITE) => {
+                        self.freed_work += $extra;
                         let size = $s.at(i).map($size).unwrap_or(0);
                         self.mem.release(size);
                         $s.free_slot(i, &mut self.mem);
@@ -4368,6 +4489,15 @@ impl Heap {
                 }
             }};
         }
+        // GC-P1: a dead object costs far more to sweep than a live one. Freeing it reads
+        // the object and its buffers, scattered over the heap, and gives them back (about
+        // 530 instructions and 4 cache misses for a small table, 90 ns), where a live one
+        // has a byte recolored in order. Charged one unit alike, a full collection of
+        // 400,000 dead tables cost 0.1M fuel for 36 ms, 38 times the CPU per fuel of plain
+        // code, and a script's garbage made the host work for free. The extra is fuel
+        // only (`freed_work`): the pacing still counts a unit an object, so the cycle's
+        // speed and the memory it holds do not change. Which objects die follows the
+        // program, as the bytes freed (which the pacing already follows) do.
         let mut work = 1;
         match slab {
             0 => {
@@ -4375,11 +4505,12 @@ impl Heap {
                 {
                     work += self.unintern(i as u32);
                 }
-                sweep!(self.strings, |s: &LStr| str_mem(s.bytes.len()))
+                sweep!(self.strings, |s: &LStr| str_mem(s.bytes.len()), SWEEP_FREE_EXTRA)
             }
             1 => {
                 // A dead table's buffers go to the pool (after its size is released).
                 if self.tables.color.get(i) == Some(&WHITE) {
+                    self.freed_work += SWEEP_FREE_EXTRA;
                     let size = self.tables.at(i).map_or(0, Table::mem_size);
                     self.mem.release(size);
                     if let Some(t) = self.tables.at_mut(i) {
@@ -4390,16 +4521,20 @@ impl Heap {
                     }
                     self.tables.free_slot(i, &mut self.mem);
                 } else {
-                    sweep!(self.tables, |t: &Table| t.mem_size())
+                    sweep!(self.tables, |t: &Table| t.mem_size(), SWEEP_FREE_EXTRA)
                 }
             }
-            2 => sweep!(self.funcs, |f: &Func| FUNC_BASE
-                + match f {
-                    Func::Lua { upvals, .. } => boxed(upvals.len() * 8),
-                    Func::Native { upvals, .. } => boxed(upvals.len() * 16),
-                    Func::Host { bytes, .. } => *bytes,
-                }),
-            3 => sweep!(self.upvals, |_: &Upval| UPVAL_SIZE),
+            2 => sweep!(
+                self.funcs,
+                |f: &Func| FUNC_BASE
+                    + match f {
+                        Func::Lua { upvals, .. } => boxed(upvals.len() * 8),
+                        Func::Native { upvals, .. } => boxed(upvals.len() * 16),
+                        Func::Host { bytes, .. } => *bytes,
+                    },
+                SWEEP_FREE_EXTRA_SMALL
+            ),
+            3 => sweep!(self.upvals, |_: &Upval| UPVAL_SIZE, SWEEP_FREE_EXTRA_SMALL),
             4 => {
                 // A userdata the host asked about is reported (its key queued; nothing runs).
                 if self.uds.color.get(i) == Some(&WHITE)
@@ -4407,10 +4542,10 @@ impl Heap {
                 {
                     self.collected.push(key);
                 }
-                sweep!(self.uds, |u: &UserData| UD_BASE + u.size)
+                sweep!(self.uds, |u: &UserData| UD_BASE + u.size, SWEEP_FREE_EXTRA)
             }
-            5 => sweep!(self.threads, |t| t.mem_size()),
-            6 => sweep!(self.protos, |p: &Proto| p.mem_size()),
+            5 => sweep!(self.threads, |t| t.mem_size(), SWEEP_FREE_EXTRA),
+            6 => sweep!(self.protos, |p: &Proto| p.mem_size(), SWEEP_FREE_EXTRA),
             _ => {}
         }
         work
