@@ -81,6 +81,34 @@ Type-check a `.rlua` file from the command line:
 cargo run -p remedy-lua --example check -- path/to/file.rlua
 ```
 
+## Why not mlua or piccolo?
+
+Both are good projects with different goals. The short version: **mlua** binds the real C
+Lua (or LuaJIT, or Luau), so you get full speed and every Lua version, with C code and a
+large `unsafe` layer underneath. **piccolo** is a mostly-safe, stackless Rust VM aimed at
+sandboxing, still experimental. **RemedyLua** is a safe-Rust Lua 5.4 built around hard,
+deterministic limits for untrusted code.
+
+| | RemedyLua | mlua | piccolo |
+|---|---|---|---|
+| Implementation | Pure Rust, from scratch | Bindings to C Lua / LuaJIT / Luau | Pure Rust, from scratch |
+| `unsafe` code | **None** (workspace lint `unsafe_code = "forbid"`) | Large (FFI to the C API) | A few isolated uses (tables, userdata, async) |
+| C toolchain needed | No | Yes (or `vendored` builds C) | No |
+| Lua version | 5.4 (checked against C Lua 5.4.7) | 5.1–5.5, LuaJIT, Luau | "Pragmatically compatible"; some features missing (e.g. `__gc`) |
+| CPU budget | Hard fuel cap: instructions **plus** library and GC work; uncatchable, deterministic | Hooks every N instructions / Luau interrupts (host-implemented) | Fuel per `Executor::step` (a pause, resumed by the host) |
+| Memory cap | Hard, checked before every allocation | `set_memory_limit` (C allocator) | Tracked via `gc-arena`, host enforces |
+| Incremental GC | Yes | Yes (C Lua's incremental / generational) | Yes |
+| Deterministic replay | Seeded hashing, RNG, `pairs` order and fuel; mockable clocks | Not a goal | Not a goal |
+| Gradual typing | Yes, `.rlua` annotations + checker, zero run-time cost | Luau syntax (checking via external tools) | No |
+| Async host functions | Yes | Yes (`async` feature) | Yes (async sequences) |
+| Speed | ~1.2x C Lua wall time (geo. mean) | C Lua / LuaJIT speed | Not published |
+| WebAssembly | `wasm32-unknown-unknown`, no imports | Needs a C runtime (WASI) | Yes |
+
+Pick **mlua** when you need LuaJIT speed, Lua 5.1 compatibility or existing C modules. Pick
+**RemedyLua** when the scripts are untrusted and you want hard, exact, reproducible bounds
+without C or `unsafe` code. Compared from each project's README as of November 2026;
+corrections welcome.
+
 ## Performance
 
 On the 21-program benchmark suite, RemedyLua runs at a geometric mean of about **1.2x
