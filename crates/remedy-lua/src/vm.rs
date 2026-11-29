@@ -911,6 +911,11 @@ pub(crate) struct HandlerWatch {
 /// 13.4x under the suite's load), most of it from a resume's walk (`resume_refused`), which
 /// still charged a unit per 16 frames; both walks are charged from this one rate.
 const RESUMER_FRAMES_PER_FUEL: usize = 1;
+/// `debug::add_work` units a step of the walk for an error's position costs (`where_`;
+/// `charge_error` charges 16 units a fuel). Measured: a step is about 5 ns, and plain code
+/// about 20 ns a unit of fuel, so 4 steps a fuel; at 1 unit a step, `error(m, 15000)` deep in
+/// a recursion ran at 4x plain code per unit of fuel.
+const WALK_STEP_WORK: usize = 4;
 
 /// C levels C Lua has in use where `xpcall`'s handler first runs from the top of a chunk,
 /// beyond ours (`call_handler`).
@@ -3801,7 +3806,7 @@ impl Lua {
         // above the level asked for are walked (S6-2: a run of Rust ones in one step).
         let mut back: Option<usize> = None;
         let mut found = String::new();
-        self.walk_activations(&self.cur, self.cur_ref, self.err_closing, None, |run| match run {
+        let steps = self.walk_activations(&self.cur, self.cur_ref, self.err_closing, None, |run| match run {
             Run::Lua(i) => {
                 let b = *back.get_or_insert(level.saturating_sub(1));
                 if b == 0 {
@@ -3816,6 +3821,9 @@ impl Lua {
             Run::C { count, .. } => pass_rust(&mut back, level, count).is_some(),
             Run::Base => pass_rust(&mut back, level, 1).is_some(),
         });
+        // Charged by `charge_error`, with the rest of the message's making (D2), at
+        // `WALK_STEP_WORK` units a step.
+        crate::debug::add_work(steps.saturating_mul(WALK_STEP_WORK));
         found
     }
 
@@ -3871,7 +3879,7 @@ impl Lua {
     /// Walks the activations of thread `ts` (as [`Lua::activations`] lists them) from the
     /// newest, in runs, until `visit` says to stop. Each frame, and each run of Rust
     /// activations, is one step: an error's position (S6-1) costs only the activations
-    /// above the level it asks for.
+    /// above the level it asks for. Returns the steps taken.
     fn walk_activations(
         &self,
         ts: &ThreadState,
@@ -3879,8 +3887,10 @@ impl Lua {
         err_closing: Option<(usize, usize)>,
         extra: Option<(usize, usize, usize)>,
         mut visit: impl FnMut(Run) -> bool,
-    ) {
+    ) -> usize {
         let n = ts.frames.len();
+        // The steps taken (D2): the scan of `native_stack` below, and one a frame passed.
+        let mut steps = self.native_stack.len();
         // The natives in progress on this thread, oldest first: their depth, and their run
         // of activations (the protected calls each sat on, then itself) by slot.
         let mut natives: Vec<(usize, usize, usize)> = self
@@ -3918,6 +3928,7 @@ impl Lua {
         let mut k = natives.len();
         let mut i = n;
         loop {
+            steps += 1;
             // The natives called at depth `i` sit just below frame `i`.
             let mut lo_nat = k;
             while lo_nat > 0 && natives.get(lo_nat - 1).is_some_and(|&(d, ..)| d >= i) {
@@ -3931,11 +3942,11 @@ impl Lua {
                         // The protected call's callee is gone; `pcall` (a Rust activation)
                         // stays.
                         if pcalls(f, false, &mut visit) {
-                            return;
+                            return steps;
                         }
                     } else {
                         if visit(Run::Lua(i)) {
-                            return;
+                            return steps;
                         }
                         // A frame Rust started (`pcall`, a resume) sits on that Rust function;
                         // a metamethod or `__close` the machine called (a continuation, or
@@ -3946,7 +3957,7 @@ impl Lua {
                             && (!matches!(f.kind, FrameKind::Cont(_)) || under_pairs(f.kind))
                             && pcalls(f, true, &mut visit)
                         {
-                            return;
+                            return steps;
                         }
                     }
                 }
@@ -3966,13 +3977,13 @@ impl Lua {
                 };
                 for &(d, slot, count) in natives.get(lo_nat..k).unwrap_or_default().iter().rev() {
                     if keep && d == i && visit(Run::C { slot: Some(slot), count }) {
-                        return;
+                        return steps;
                     }
                 }
             }
             k = lo_nat;
             if i == 0 {
-                return;
+                return steps;
             }
             i -= 1;
         }
@@ -3992,11 +4003,14 @@ impl Lua {
         }
     }
 
-    /// Charges making an error message: the text and its position (a walk over the call
-    /// stack), and the bytecode read to name variables (`debug::take_work`).
+    /// Charges making an error message: the text, its position (the activations `where_`
+    /// walked) and the bytecode read to name variables (both `debug::take_work`). Called
+    /// after the message is made. D2: it charged the whole call stack's depth for the
+    /// position, though the walk stops at the level asked for, so each error caught deep in
+    /// a recursion cost O(depth) fuel for O(1) work (1,029 units an error at 16,000 frames
+    /// against 29 at 10; `calls.lua:160` needed hundreds of millions).
     pub(crate) fn charge_error(&mut self) -> Result<(), LuaError> {
-        let depth = self.cur.frames.len() + self.native_stack.len();
-        self.charge(ERROR_FUEL + ((depth + crate::debug::take_work()) / 16) as u64)
+        self.charge(ERROR_FUEL + (crate::debug::take_work() / 16) as u64)
     }
 
     /// Turns an error into the value scripts see.

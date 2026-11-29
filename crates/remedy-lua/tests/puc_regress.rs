@@ -102,3 +102,51 @@ fn basic_step_is_true_only_when_a_cycle_ends() {
            return n"#,
     );
 }
+
+/// Fuel `program` uses (all libraries, room for a deep recursion).
+fn fuel_of(program: &str) -> u64 {
+    use remedy_lua::{Libs, Limits, Lua};
+    const FUEL: u64 = 1 << 40;
+    let mut lua = Lua::new(Limits::default().fuel(FUEL).memory(1 << 30).call_depth(1 << 20), Libs::ALL);
+    // (The collector stopped: its cycles mark the deep stack, real work that depends on
+    // when they come, not the errors' cost measured here.)
+    lua.exec(&format!("collectgarbage('stop') {program}"), "=fuel").unwrap();
+    FUEL - lua.fuel_left()
+}
+
+/// The fuel `errors` errors raised by `raise` and caught right away cost at the bottom of a
+/// recursion `depth` deep.
+fn caught_errors_fuel(depth: usize, errors: usize, raise: &str) -> u64 {
+    let p = |m: usize| {
+        format!(
+            "local function deep(n) if n == 0 then for i = 1, {m} do pcall({raise}) end return 0 end \
+             return (deep(n - 1)) end deep({depth})"
+        )
+    };
+    fuel_of(&p(errors)) - fuel_of(&p(0))
+}
+
+/// calls.lua:160 (D2). An error's message is placed by walking the activations down to the
+/// level asked for, so an error caught right where it was raised costs the same fuel at any
+/// depth. It was charged the whole stack's depth (`charge_error`): 1,029 units an error
+/// 16,000 frames deep against 29 at 10, so a deep chain of protected calls, each one's error
+/// caught by the next, used fuel quadratic in its depth.
+#[test]
+fn caught_error_fuel_does_not_grow_with_depth() {
+    for raise in [r#"error, "x""#, "function() local t = nil; return t.x end"] {
+        let shallow = caught_errors_fuel(10, 1000, raise);
+        let deep = caught_errors_fuel(16_000, 1000, raise);
+        assert_eq!(shallow, deep, "{raise}: 1,000 errors cost {shallow} fuel 10 deep, {deep} 16,000 deep");
+    }
+}
+
+/// D2, the other side: an error placed at a deep level (`error(m, level)`) still pays for the
+/// levels it walks, at their measured cost (`WALK_STEP_WORK`: 4 steps a unit of fuel), so a
+/// script cannot make the host walk its stack for free.
+#[test]
+fn deep_error_level_pays_for_its_walk() {
+    let walks = 100;
+    let fuel = caught_errors_fuel(16_000, walks, r#"error, "x", 15000"#);
+    let floor = (walks * 15_000 / 4) as u64;
+    assert!(fuel >= floor, "{walks} walks of 15,000 levels cost {fuel} fuel, under {floor}");
+}
