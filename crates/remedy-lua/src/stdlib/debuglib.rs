@@ -388,10 +388,9 @@ fn add_cstr(out: &mut Vec<u8>, s: &[u8]) {
 fn cstr_len(s: &[u8]) -> usize {
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
-    let mut chunks = s.chunks_exact(8);
     let mut at = 0;
-    for c in chunks.by_ref() {
-        let w = u64::from_le_bytes(c.try_into().unwrap_or([1; 8]));
+    for c in s.as_chunks::<8>().0 {
+        let w = u64::from_le_bytes(*c);
         if w.wrapping_sub(LO) & !w & HI != 0 {
             break;
         }
