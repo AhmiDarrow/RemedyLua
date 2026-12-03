@@ -1,0 +1,74 @@
+name: Timing
+# The gate's timing steps (tools/gate.sh timing: T Tn) every night and on demand, so a timing
+# regression on main shows up the next day (docs/testing.md, "CI"). Shared runners are noisy:
+# as the gate's rule says, a failing test is rerun alone three times and the run fails only if
+# a rerun does. A red night is a lead to check on a quiet machine, not proof.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: timing
+  cancel-in-progress: false
+env:
+  RUSTUP_TOOLCHAIN: 1.96.0
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+jobs:
+  timing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pinned compiler and the Lua 5.4.7 oracle sources
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          curl -fsSLo lua.tar.gz https://www.lua.org/ftp/lua-5.4.7.tar.gz
+          echo '9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30  lua.tar.gz' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lua"
+          mv lua.tar.gz "$RUNNER_TEMP/lua/"
+          (cd "$RUNNER_TEMP/lua" && tar xzf lua.tar.gz && rm lua.tar.gz)
+          test -f "$RUNNER_TEMP/lua/lua-5.4.7/src/lua.h"
+          echo "LUA_SRC=$RUNNER_TEMP/lua/lua-5.4.7/src" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+      - name: tools/gate.sh timing
+        id: gate
+        continue-on-error: true
+        env:
+          GATE_LOGS: target/gate/timing
+        run: tools/gate.sh timing
+      - name: Rerun each failure alone three times
+        if: steps.gate.outcome == 'failure'
+        run: |
+          set -uo pipefail
+          logs=target/gate/timing
+          # [known] tests (gate rule 5) are reported by the gate but never fail it: skip them.
+          known=$(awk '$0 == "[known]" { on = 1; next } /^\[/ { on = 0 } on && NF && $0 !~ /^#/ { print $1 }' crates/remedy-lua/tests/timing.list)
+          failed() { grep -ohE '^test \S+ \.\.\. FAILED' "$logs/$1.log" 2>/dev/null | awk '{print $2}' | sort -u | grep -vxF -e "${known:-<none>}"; }
+          T=$(failed T); Tn=$(failed Tn)
+          if [ -z "$T$Tn" ]; then
+            echo "::error::the gate failed without a failing test (build error?): see the uploaded logs"
+            exit 1
+          fi
+          bad=0
+          rerun() {
+            local t=$1; shift
+            for i in 1 2 3; do
+              if ! "$@" cargo test -p remedy-lua --test all -- --exact --test-threads=1 "$t" > "$logs/rerun-$t-$i.log" 2>&1; then
+                echo "::error::$t failed again on rerun $i"; bad=1; return
+              fi
+            done
+            echo "::warning::$t failed once, then passed three reruns alone (noisy runner?)"
+          }
+          for t in $T; do rerun "$t" env; done
+          for t in $Tn; do rerun "$t" env REMEDYLUA_TEST_NO_FAST_LOOP=1; done
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-logs
+          path: target/gate/timing
+          retention-days: 14
