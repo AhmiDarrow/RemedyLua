@@ -8,15 +8,9 @@
 //! `cargo test -p remedy-lua --test all front_proof` (add `--features front-oracle` for the
 //! equivalence checks; `REMEDYLUA_FRONT_ITERS=<n>` for a longer fuzz pass).
 
-#[path = "../sweep1_fuzz/grammar.rs"]
-#[allow(dead_code)]
-mod grammar;
-#[path = "../sweep1_fuzz/mutate.rs"]
-#[allow(dead_code)]
-mod mutate;
-#[path = "../sweep1_fuzz/rng.rs"]
-#[allow(dead_code)]
-mod rng;
+#[cfg(feature = "front-oracle")]
+use crate::sweep1_fuzz::mutate;
+use crate::sweep1_fuzz::{grammar, rng};
 
 pub mod corpus;
 mod deep;

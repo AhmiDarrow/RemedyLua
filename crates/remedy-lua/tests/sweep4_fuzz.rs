@@ -244,7 +244,7 @@ impl<'a> Focus<'a> {
             s += &self.object(false);
         }
         let id = self.id();
-        let _ = write!(s, "__seg({id}, function()\n");
+        let _ = writeln!(s, "__seg({id}, function()");
         for _ in 0..1 + self.rng.below(5) {
             let e = self.expr(3);
             match self.rng.below(8) {
@@ -350,7 +350,8 @@ impl<'a> Focus<'a> {
         self.hit("unit:goto");
         let id = self.id();
         let n = self.rng.range(1, 5);
-        let s = match self.rng.below(5) {
+
+        match self.rng.below(5) {
             0 => format!(
                 "do local fs, i = {{}}, 1\n::top:: local j = i fs[#fs + 1] = function() j = j + 1 return j, i end i = i + 1 if i <= {n} then goto top end\nfor _, f in ipairs(fs) do __emit(\"g{id}\", f()) end end\n"
             ),
@@ -383,8 +384,7 @@ impl<'a> Focus<'a> {
             _ => format!(
                 "do local r = {{}} for i = 1, {n} do do local x <close> = setmetatable({{}}, {{__close = function(_, e) r[#r + 1] = \"c\" .. i end}}) if i == 2 then goto skip end r[#r + 1] = i end ::skip:: end __emit(table.concat(r, \",\")) end\n"
             ),
-        };
-        s
+        }
     }
 
     fn close_unit(&mut self) -> String {
@@ -518,8 +518,8 @@ impl<'a> Focus<'a> {
                 self.operand()
             ),
             10 => format!("select('#', string.gmatch(s, {pat})())"),
-            11 => format!("s:reverse():lower(), s:len(), tostring(s):rep(0)"),
-            12 => format!("string.char(s:byte(1, -1))"),
+            11 => "s:reverse():lower(), s:len(), tostring(s):rep(0)".to_string(),
+            12 => "string.char(s:byte(1, -1))".to_string(),
             _ => format!(
                 "utf8.len(s), pcall(utf8.codepoint, s, 1, -1), utf8.char({}, 0x10FFFF)",
                 self.rng.range(0, 300)

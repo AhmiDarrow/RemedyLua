@@ -9,15 +9,7 @@
 //! `cargo test -p remedy-lua --test all --features front-oracle front_equiv`
 #![cfg(feature = "front-oracle")]
 
-#[path = "sweep1_fuzz/grammar.rs"]
-#[allow(dead_code)]
-mod grammar;
-#[path = "sweep1_fuzz/mutate.rs"]
-#[allow(dead_code)]
-mod mutate;
-#[path = "sweep1_fuzz/rng.rs"]
-#[allow(dead_code)]
-mod rng;
+use crate::sweep1_fuzz::{grammar, mutate, rng};
 
 use std::path::Path;
 
@@ -323,9 +315,9 @@ fn iterative_front_end_matches_recursive() {
         t.check(&p.r, "gen.rlua");
         t.check(&p.l, "gen.lua");
         generated.push(p.r);
-        if i % 5 == 0 {
+        if i.is_multiple_of(5) {
             let mut rng = Rng::new(0xdee9 ^ i);
-            let mut g = grammar::Gen::new(&mut rng, i % 2 == 0);
+            let mut g = grammar::Gen::new(&mut rng, i.is_multiple_of(2));
             let d = g.deep();
             t.check(&d.l, "deep.lua");
             t.check(&d.r, "deep.rlua");

@@ -18,7 +18,7 @@ fn arities_and_returns() {
     lua.register_fn("pair", |a: i64, b: String| -> Result<bool, Error> { Ok(a as usize == b.len()) })
         .unwrap();
     lua.register_fn("multi", |a: i64| (a, a * 2, a * 3)).unwrap();
-    lua.register_fn("opt", |a: Option<i64>| a.map_or(-1, |v| v)).unwrap();
+    lua.register_fn("opt", |a: Option<i64>| a.unwrap_or(-1)).unwrap();
     lua.register_fn("rest", |head: String, tail: Variadic<i64>| {
         format!("{head}{}", tail.iter().sum::<i64>())
     })

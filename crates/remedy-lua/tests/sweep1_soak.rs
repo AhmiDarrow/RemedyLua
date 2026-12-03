@@ -57,6 +57,9 @@ fn proc_mem() -> Option<u64> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
+/// One sample of a curve.
+type Sample = (u64, usize, Option<u64>);
+
 /// A sampled curve of one scenario.
 struct Curve {
     name: &'static str,
@@ -73,16 +76,16 @@ struct Curve {
     /// kept before, so a long soak's own list grew without bound (32 bytes a sample, 8 MB
     /// in two minutes of `long_host`, in doubling steps) and would have tripped the process
     /// check itself.
-    samples: Vec<(u64, usize, Option<u64>)>,
+    samples: Vec<Sample>,
     stride: usize,
-    pending: Option<((u64, usize, Option<u64>), usize)>,
+    pending: Option<(Sample, usize)>,
 }
 
 /// The most samples a curve keeps.
 const CURVE_CAP: usize = 4096;
 
 /// Two samples as one: the later iteration, the larger of each memory.
-fn merge(a: (u64, usize, Option<u64>), b: (u64, usize, Option<u64>)) -> (u64, usize, Option<u64>) {
+fn merge(a: Sample, b: Sample) -> Sample {
     (b.0, a.1.max(b.1), a.2.max(b.2))
 }
 
@@ -138,7 +141,7 @@ impl Curve {
     }
 
     /// The samples, with one still being merged.
-    fn all(&self) -> Vec<(u64, usize, Option<u64>)> {
+    fn all(&self) -> Vec<Sample> {
         let mut v = self.samples.clone();
         v.extend(self.pending.map(|(p, _)| p));
         v
@@ -151,7 +154,7 @@ impl Curve {
         let n = samples.len();
         assert!(n >= 6, "{}: too few samples ({n})", self.name);
         let (mid, last) = (&samples[n / 3..2 * n / 3], &samples[2 * n / 3..]);
-        let peak = |s: &[(u64, usize, Option<u64>)]| s.iter().map(|x| x.1).max().unwrap_or(0);
+        let peak = |s: &[Sample]| s.iter().map(|x| x.1).max().unwrap_or(0);
         let (m, l) = (peak(mid), peak(last));
         assert!(
             l <= m + m / 50 + (32 << 10),
@@ -270,7 +273,7 @@ fn load_unload(b: Budget, name: &'static str) {
         let s = lua.create_string(format!("return 'inner{i}', {i} * 2")).unwrap();
         let r = lua.call_global("compile", &[s]).unwrap().unwrap();
         assert_eq!(r.get(1), Some(&Value::Int(i as i64 * 2)));
-        if i % 200 == 0 {
+        if i.is_multiple_of(200) {
             let m = gc_mem(&mut lua);
             curve.sample(i, m);
         }
@@ -389,7 +392,7 @@ fn churn_soak(b: Budget, name: &'static str, script: &str) {
     while !b.done(i - 1, start) {
         let r = lua.call(churn.value(), &[Value::Int(i as i64)]).unwrap();
         total = total.wrapping_add(int(&r));
-        if i % 100 == 0 {
+        if i.is_multiple_of(100) {
             let m = gc_mem(&mut lua);
             curve.sample(i, m);
         }
@@ -539,7 +542,7 @@ fn limits_repeated(b: Budget, name: &'static str) {
         assert_eq!(fuel_used(&lua), probe_fuel, "step {i}: probe fuel changed after a limit");
         // Fresh compiles still work too.
         assert_eq!(int(&lua.exec("return 6 * 7", "=t").unwrap()), 42);
-        if i % 50 == 0 {
+        if i.is_multiple_of(50) {
             curve.sample(i, m);
         }
         i += 1;
@@ -596,7 +599,7 @@ fn host_cycles(b: Budget, name: &'static str) {
         let d = lua.from_data(&Data::Table(vec![(Data::Str(format!("k{i}")), Data::Int(i as i64))])).unwrap();
         lua.set_global("last", d).unwrap();
         drop((rf, ru));
-        if i % 200 == 0 {
+        if i.is_multiple_of(200) {
             let m = gc_mem(&mut lua);
             curve.sample(i, m);
             // Live: the 8 registered functions only.
@@ -725,7 +728,7 @@ fn emergency(b: Budget, name: &'static str) {
         if i % 5 == 4 {
             assert_eq!(lua.call(over.value(), &[]), Err(Error::Limit(LimitKind::Memory)), "step {i}");
         }
-        if i % 10 == 0 {
+        if i.is_multiple_of(10) {
             let m = gc_mem(&mut lua);
             if i == 10 {
                 base = m;

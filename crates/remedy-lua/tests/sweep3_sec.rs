@@ -825,7 +825,7 @@ fn fuzz_program(r: &mut Rng) -> String {
 #[test]
 fn hostile_fuzz_budgets_and_natives() {
     let iters: usize = std::env::var("SWEEP3_SEC_ITERS").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
-    let seed: u64 = std::env::var("SWEEP3_SEC_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5eed_3);
+    let seed: u64 = std::env::var("SWEEP3_SEC_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x0005_eed3);
     let mut r = Rng(seed | 1);
     for i in 0..iters {
         let src = fuzz_program(&mut r);

@@ -85,8 +85,8 @@ fn hash_state(seed: u64, len: usize, words: &[u8]) -> u64 {
     };
     let (k1, k2) = keys(seed);
     let mut h = seed ^ (len as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    for c in words.chunks_exact(8) {
-        h = fold(h ^ u64::from_le_bytes(c.try_into().unwrap()) ^ k1, k2);
+    for c in words.as_chunks::<8>().0 {
+        h = fold(h ^ u64::from_le_bytes(*c) ^ k1, k2);
     }
     h
 }
@@ -163,10 +163,10 @@ fn deep_lookups_fuel(n: usize, fast: bool) -> u64 {
     let base = 0x5eed_u64;
     let mut lua = Lua::new(Limits::default().memory(256 << 20).fuel(1 << 40).hash_seed(base), Libs::ALL);
     lua.set_fast_loop(fast);
-    lua.exec(&crit_chain(base, n), "=chain").unwrap();
+    lua.exec(crit_chain(base, n), "=chain").unwrap();
     let r = lua
         .exec(
-            &format!("local c = 0 for j = 1, 100 do if T[KEY({})] then c = c + 1 end end return c", n - 1),
+            format!("local c = 0 for j = 1, 100 do if T[KEY({})] then c = c + 1 end end return c", n - 1),
             "=look",
         )
         .unwrap();

@@ -25,7 +25,7 @@ fn s6_res3_short_strings_are_charged_what_they_hold() {
             let before = lua.memory_used();
             let pad = "x".repeat(len - 7);
             lua.exec(
-                &format!("local p = '{pad}' for i = 1, 100000 do T[i] = p .. string.format('%07d', i) end"),
+                format!("local p = '{pad}' for i = 1, 100000 do T[i] = p .. string.format('%07d', i) end"),
                 "=s",
             )
             .unwrap();
@@ -62,7 +62,7 @@ fn s6_res3_resident_strings_match_the_account() {
         let (r0, m0) = (rss(), lua.memory_used());
         let pad = "x".repeat(len - 7);
         lua.exec(
-            &format!("local p = '{pad}' for i = 1, 2000000 do T[i] = p .. string.format('%07d', i) end"),
+            format!("local p = '{pad}' for i = 1, 2000000 do T[i] = p .. string.format('%07d', i) end"),
             "=s",
         )
         .unwrap();
@@ -588,7 +588,7 @@ fn s6_stk_1_ninety_nested_host_levels_fit_the_default_stack() {
         .unwrap();
         let r = lua
             .exec(
-                &format!(
+                format!(
                     "local depth = 0 \
                      local function b(a, b2) depth = depth + 1 if depth < {levels} then return h(a, b2) end return depth end \
                      return h(function() return 1 end, b)"
@@ -1076,6 +1076,10 @@ fn g1_growth(
     (fuel, recs, dropped)
 }
 
+/// `g1_growth_sliced`'s result: each call's fuel, the trace, the records dropped, and the
+/// polls each call took with what the program left.
+type G1Growth = (Vec<u64>, Vec<remedy_lua::TraceRecord>, u64, (Vec<u32>, Vec<remedy_lua::Value>));
+
 /// `g1_growth` with each call's collector polls bounded to `slots` (`Lua::gc_sliced_call`):
 /// also the polls each call took, and what the program left (N, #W, a checksum of T).
 fn g1_growth_sliced(
@@ -1085,7 +1089,7 @@ fn g1_growth_sliced(
     calls: usize,
     clock: Option<remedy_lua::Clock>,
     slots: Option<usize>,
-) -> (Vec<u64>, Vec<remedy_lua::TraceRecord>, u64, (Vec<u32>, Vec<remedy_lua::Value>)) {
+) -> G1Growth {
     g1_growth_polled(n, seed, fast, calls, clock, slots, 200_000)
 }
 
@@ -1098,11 +1102,11 @@ fn g1_growth_polled(
     clock: Option<remedy_lua::Clock>,
     slots: Option<usize>,
     call_fuel: u64,
-) -> (Vec<u64>, Vec<remedy_lua::TraceRecord>, u64, (Vec<u32>, Vec<remedy_lua::Value>)) {
+) -> G1Growth {
     let mut lua = state(Limits::default().memory(512 << 20).fuel(1 << 40).hash_seed(seed), fast);
     let w = (2 * n).next_power_of_two();
     lua.exec(
-        &format!("T = {{}} for i = 1, {n} do T['k' .. i] = {{i}} end W = setmetatable({{}}, {{__mode = 'v'}}) for i = 1, {w} do W[i] = false end for i = {w}, 1, -1 do W[i] = nil end N = {n}"),
+        format!("T = {{}} for i = 1, {n} do T['k' .. i] = {{i}} end W = setmetatable({{}}, {{__mode = 'v'}}) for i = 1, {w} do W[i] = false end for i = {w}, 1, -1 do W[i] = nil end N = {n}"),
         "=setup",
     )
     .unwrap();
@@ -1227,6 +1231,7 @@ fn sec7_g1_the_collectors_trace_changes_no_fuel() {
 ///   that rate, than its marking steps' budgets cover, and a chunk's (`Lua::gc_pace_probe`;
 ///   call 40 scanned 1,048,576 against budgets of 47,880 units on 5dc4ba3);
 /// - the latency, timed on the thread's CPU: call 40 within 2 times the typical call.
+///
 /// Where steps end follows the program alone: the fuel and those counts per call are the
 /// same under every seed, in both loops, with plain calls and with polls of one chunk (the
 /// G1 reproducer). (The setup's budgets are left out of that: what its steps were given
@@ -1671,7 +1676,7 @@ fn gc_p1_freeing_garbage_is_charged() {
     for (fast, seed) in [(true, 1u64), (false, 1), (true, 7), (true, 0xdead_beef)] {
         let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40).hash_seed(seed), fast);
         lua.exec(
-            &format!(
+            format!(
                 "collectgarbage() collectgarbage('stop') T = {{}} for i = 1, {n} do T[i] = {{i}} end T = nil"
             ),
             "=setup",
@@ -1685,7 +1690,7 @@ fn gc_p1_freeing_garbage_is_charged() {
     // Live: the marking and the one sweep unit each, as before (well under the dead cost).
     let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40), true);
     lua.exec(
-        &format!("collectgarbage('stop') T = {{}} for i = 1, {n} do T[i] = {{i}} end collectgarbage()"),
+        format!("collectgarbage('stop') T = {{}} for i = 1, {n} do T[i] = {{i}} end collectgarbage()"),
         "=setup",
     )
     .unwrap();
@@ -1872,7 +1877,7 @@ fn f7_state(seed: u64, fast: bool, n: usize, cap: usize) -> (Lua, remedy_lua::Ro
     let mut lua = state(Limits::default().memory(cap << 20).fuel(1 << 40).hash_seed(seed), fast);
     let w = (2 * n).next_power_of_two();
     lua.exec(
-        &format!("T = {{}} for i = 1, {n} do T['k' .. i] = {{i}} end W = setmetatable({{}}, {{__mode = 'v'}}) for i = 1, {w} do W[i] = false end for i = {w}, 1, -1 do W[i] = nil end N = {n}"),
+        format!("T = {{}} for i = 1, {n} do T['k' .. i] = {{i}} end W = setmetatable({{}}, {{__mode = 'v'}}) for i = 1, {w} do W[i] = false end for i = {w}, 1, -1 do W[i] = nil end N = {n}"),
         "=setup",
     )
     .unwrap();
@@ -1989,18 +1994,16 @@ fn sec8_g3_newborn_retention() {
     }
 }
 
+/// `f7_run`'s result: per call (fuel left, `#W`, collector fuel), the calls with a full
+/// collection, and `gc_owed_probe` after the calls and after a collection.
+type F7Run = (Vec<(u64, i64, u64)>, usize, [(u64, u64, u64); 2]);
+
 /// SEC8-F7's run: the G1 reproducer's core (`n` string keys, the weak `W`, the churn) under a
 /// memory limit of `cap` MiB, `calls` calls of 20,000 units, traced. Per call: its fuel
 /// left, its progress (`#W`) and the collector's fuel (every record but the call's own and
 /// resizes'); the calls with a full collection; and `gc_owed_probe` after the calls, then
 /// after a collection with fuel to spare.
-fn f7_run(
-    seed: u64,
-    fast: bool,
-    n: usize,
-    cap: usize,
-    calls: usize,
-) -> (Vec<(u64, i64, u64)>, usize, [(u64, u64, u64); 2]) {
+fn f7_run(seed: u64, fast: bool, n: usize, cap: usize, calls: usize) -> F7Run {
     use remedy_lua::TraceOp;
     let (mut lua, f, wt) = f7_state(seed, fast, n, cap);
     // Exercise the emergency path even if incremental collection would avoid the cap.
@@ -2092,9 +2095,9 @@ fn sec7_g2_the_next_cycle_charges_the_same_whatever_the_seed() {
         for (fast, seed) in [(true, 1u64), (false, 1), (true, 7), (false, 7), (true, 0xdead_beef), (true, 42)]
         {
             let mut lua = state(Limits::default().memory(512 << 20).fuel(1 << 40).hash_seed(seed), fast);
-            lua.exec(&format!("S = {{}} for i = 1, {entries} do S['k' .. i] = {{v = {{i}}}} end"), "=setup")
+            lua.exec(format!("S = {{}} for i = 1, {entries} do S['k' .. i] = {{v = {{i}}}} end"), "=setup")
                 .unwrap();
-            let f = lua.load(&format!("J = J or 0 while true do J = J + 1 local i = J * 37 % {entries} + 1 S['k' .. i].v = {{J}} end"), "=churn").unwrap();
+            let f = lua.load(format!("J = J or 0 while true do J = J + 1 local i = J * 37 % {entries} + 1 S['k' .. i].v = {{J}} end"), "=churn").unwrap();
             lua.set_limits(lua.limits().fuel(100_000));
             let mut progress = Vec::new();
             for _ in 0..calls {

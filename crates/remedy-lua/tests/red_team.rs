@@ -62,7 +62,7 @@ fn single_library_calls_cannot_run_forever() {
     assert!(limited(quick(|| s.exec(format!("{len}table.insert(t, 1, 'x')"), "=t"))));
     assert!(limited(quick(|| s.exec(format!("{len}table.remove(t, 1)"), "=t"))));
     assert_eq!(quick(|| s.exec(format!("{len}return table.concat(t)"), "=t")), FUEL);
-    assert_eq!(quick(|| s.exec(format!("{len}table.sort(t)"), "=t")).is_err(), true);
+    assert!(quick(|| s.exec(format!("{len}table.sort(t)"), "=t")).is_err());
     alive(&mut s);
 }
 
@@ -296,7 +296,8 @@ fn source_text_attacks() {
     let r = quick(|| s.exec(&deep_tables, "=t"));
     assert!(r.is_ok() || matches!(r, Err(Error::Limit(LimitKind::Memory))), "deep tables: {r:?}");
     alive(&mut s);
-    for src in [bytecode] {
+    {
+        let src = bytecode;
         let r = quick(|| s.exec(&src, "=t"));
         assert!(matches!(r, Err(Error::Syntax(_))), "{}…: {r:?}", &src[..20.min(src.len())]);
         alive(&mut s);

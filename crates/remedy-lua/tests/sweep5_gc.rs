@@ -415,12 +415,12 @@ fn hash_bytes(s: u64, b: &[u8]) -> u64 {
     let k1 = s ^ 0xa076_1d64_78bd_642f;
     let k2 = s.rotate_left(32) ^ 0xe703_7ed1_a0b4_28db;
     let mut h = s ^ (b.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let mut chunks = b.chunks_exact(8);
-    for c in &mut chunks {
-        h = fold_mul(h ^ u64::from_le_bytes(c.try_into().unwrap()) ^ k1, k2);
+    let (chunks, rest) = b.as_chunks::<8>();
+    for c in chunks {
+        h = fold_mul(h ^ u64::from_le_bytes(*c) ^ k1, k2);
     }
     let mut w = [0u8; 8];
-    w[..chunks.remainder().len()].copy_from_slice(chunks.remainder());
+    w[..rest.len()].copy_from_slice(rest);
     h = fold_mul(h ^ u64::from_le_bytes(w) ^ k1, k2);
     fold_mul(h ^ k2, k1 | 1)
 }

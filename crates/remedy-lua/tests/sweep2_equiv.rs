@@ -9,12 +9,7 @@ use remedy_lua::{Libs, Limits, Lua};
 
 use super::common;
 
-#[path = "sweep1_fuzz/grammar.rs"]
-#[allow(dead_code)]
-mod grammar;
-#[path = "sweep1_fuzz/rng.rs"]
-#[allow(dead_code)]
-mod rng;
+use crate::sweep1_fuzz::{grammar, rng};
 
 type Run = (Result<String, String>, u64, usize);
 

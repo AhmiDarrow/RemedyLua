@@ -721,7 +721,7 @@ fn sec_m13_a_reader_runs_with_the_tree_counted() {
             .map(|fast| {
                 let mut lua = state(64 << 20);
                 lua.set_fast_loop(fast);
-                let r = lua.exec(&nest(n, d), "=t").map_err(|e| e.to_string());
+                let r = lua.exec(nest(n, d), "=t").map_err(|e| e.to_string());
                 let peak = lua.exec("return PEAK", "=p").unwrap()[0];
                 let Value::Num(peak) = peak else { panic!("{peak:?}") };
                 assert!(peak <= (64 << 20) as f64, "{n} x {d}: {peak} counted");
@@ -830,7 +830,8 @@ fn sec_m15_long_result_lists_are_not_kept() {
 fn sec7_1_a_list_cut_short_is_not_kept() {
     let fill = "KEEP = {} for i = 1, 70 do KEEP[i] = ('y'):rep((1 << 20) + i) end";
     // `string.byte` stopped by fuel at its results' charge, once it had returned.
-    for (pre, fuel) in [("return select('#', ('x'):rep(3500000):byte(1, -1))", 1_000_000)] {
+    {
+        let (pre, fuel) = ("return select('#', ('x'):rep(3500000):byte(1, -1))", 1_000_000);
         let (peak, r) = in_child_after(Some((pre, fuel)), fill, 64 << 20);
         assert!(r.contains("Memory"), "{pre}: {r}");
         assert!(peak <= 66 << 20, "{pre}: peak {} MiB under a 64 MiB limit", peak >> 20);
