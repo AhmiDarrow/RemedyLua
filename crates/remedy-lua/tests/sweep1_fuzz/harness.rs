@@ -597,10 +597,11 @@ pub fn classify(
     // (`t[a < b] = v` in a closure: the boolean lands in the table's register, "attempt to
     // index a number value", LR-25). Its difference goes away in both engines when each
     // such key is `({(key)})[1]`, the same value.
-    if let Some(fixed) = compare_keys_wrapped(c_src) {
-        if oracle(fixed.as_bytes()).text == ours.text && remedy(fixed.as_bytes(), "=t").text == ours.text {
-            return "expected:c-lua-compare-key-bug".into();
-        }
+    if let Some(fixed) = compare_keys_wrapped(c_src)
+        && oracle(fixed.as_bytes()).text == ours.text
+        && remedy(fixed.as_bytes(), "=t").text == ours.text
+    {
+        return "expected:c-lua-compare-key-bug".into();
     }
     // A function named by another of its names: C Lua's error messages name a function by
     // the first global or `package.loaded` field it finds holding it, walking in its
@@ -701,6 +702,7 @@ pub fn classify(
 ///   on one line varies in both, and RemedyLua's pair need not be one run's (LR-10);
 /// - when the runs' lengths vary (output that follows an address's digits: LR-14), each
 ///   line between is one some run printed between.
+///
 /// A difference on a line or token C Lua printed the same way in every run stays.
 pub fn c_runs_explain(ours: &[&str], runs: &[Vec<String>], free: bool) -> bool {
     let Some(first) = runs.first() else { return false };

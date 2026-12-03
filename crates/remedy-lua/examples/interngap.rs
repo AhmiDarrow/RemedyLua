@@ -10,8 +10,11 @@ use std::time::{Duration, Instant};
 
 use remedy_lua::{Libs, Limits, Lua};
 
+/// The gap clock's state: its last read, the longest gap seen, and the reads.
+type GapState = Arc<Mutex<(Instant, Duration, u64)>>;
+
 /// A clock that records the longest gap between two of its reads.
-fn gap_clock() -> (remedy_lua::Clock, Arc<Mutex<(Instant, Duration, u64)>>) {
+fn gap_clock() -> (remedy_lua::Clock, GapState) {
     let st = Arc::new(Mutex::new((Instant::now(), Duration::ZERO, 0u64)));
     let s = Arc::clone(&st);
     let t0 = Instant::now();
@@ -35,11 +38,11 @@ fn main() {
     let k: usize = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(600_000);
     let mut lua = Lua::new(Limits::default().memory(4 << 30).fuel(1 << 40).hash_seed(7), Libs::ALL);
     // The table grows first (its array part's growth is not the interner's).
-    lua.exec(&format!("L = {{}} for i = 1, {n} do L[i] = true end"), "=setup").unwrap();
+    lua.exec(format!("L = {{}} for i = 1, {n} do L[i] = true end"), "=setup").unwrap();
     let (clock, st) = gap_clock();
     lua.set_time_limit(Some((clock, Duration::from_secs(600))));
     let body = std::env::var("BODY").unwrap_or_else(|_| "L[i] = 's' .. i".into());
-    let f = lua.load(&format!("local L = L for i = 1, {n} do {body} end return #L"), "=vm").unwrap();
+    let f = lua.load(format!("local L = L for i = 1, {n} do {body} end return #L"), "=vm").unwrap();
     st.lock().unwrap().0 = Instant::now();
     let t = Instant::now();
     lua.call(f.value(), &[]).unwrap();

@@ -430,7 +430,7 @@ fn gc_program(seed: u64) -> String {
             ),
             12 => format!("for k, v in pairs(N) do if k % {} == 0 then N[k] = nil end end", r.below(5) + 2),
             13 => format!("S[{i}] = table.concat({{'a', {i}, 'b', {j}}})"),
-            14 => format!("collectgarbage()"),
+            14 => "collectgarbage()".to_string(),
             _ => format!("E[N[{i}] or 0] = function() return N[{j}] end"),
         };
         body.push_str(&op);

@@ -325,6 +325,7 @@ fn parity_5_functions_past_any_register_count() {
 /// - C Lua's `check_conflict` copies a local (or that upvalue) an earlier target's table or
 ///   key is when the later target naming it is read, before the targets after it; RemedyLua
 ///   copied once every target had been read, after their keys ran.
+///
 /// Errors name the upvalue as before. Both compilers (`front-oracle` checks they agree).
 #[test]
 fn parity_9_assignment_targets_evaluate_in_c_luas_order() {

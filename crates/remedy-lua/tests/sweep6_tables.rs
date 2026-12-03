@@ -552,7 +552,7 @@ fn s6t_eq_keys_of_one_hash_compare_one_key_at_most() {
             let bodies = [
                 (format!("local k = string.sub(K[{n}], 1) return T[k]"), format!("{n}")),
                 (format!("local k = string.sub(K[{}], 1) return T[k]", n + 1), "nil".to_string()),
-                (format!("local k = string.sub(K[1], 1) T[k] = 'x' return T[K[1]]"), "x".to_string()),
+                ("local k = string.sub(K[1], 1) T[k] = 'x' return T[K[1]]".to_string(), "x".to_string()),
             ];
             let mut row = Vec::new();
             for (body, want) in &bodies {

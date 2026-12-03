@@ -2620,10 +2620,8 @@ fn hash_start(seed: u64, len: usize) -> u64 {
 #[inline]
 fn hash_words(seed: u64, mut h: u64, words: &[u8]) -> u64 {
     let (k1, k2) = (seed ^ 0xa076_1d64_78bd_642f, seed.rotate_left(32) ^ 0xe703_7ed1_a0b4_28db);
-    for c in words.chunks_exact(8) {
-        let mut w = [0u8; 8];
-        w.copy_from_slice(c);
-        h = fold_mul(h ^ u64::from_le_bytes(w) ^ k1, k2);
+    for c in words.as_chunks::<8>().0 {
+        h = fold_mul(h ^ u64::from_le_bytes(*c) ^ k1, k2);
     }
     h
 }

@@ -648,7 +648,7 @@ fn table_case(r: &mut Rng) -> String {
         let b = r.pick(&pos());
         let call = match r.below(7) {
             0 => format!("table.insert(t, {a}, 'x')"),
-            1 => format!("table.insert(t, 'y')"),
+            1 => "table.insert(t, 'y')".to_string(),
             2 => format!("table.remove(t, {a})"),
             // C Lua's table.move runs to completion inside one C call (no step hook), so
             // huge ranges would hang the oracle: small positions only.

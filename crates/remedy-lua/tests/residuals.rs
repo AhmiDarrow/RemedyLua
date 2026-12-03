@@ -1255,7 +1255,7 @@ fn res_table_a_growth_given_up_goes_on_in_place() {
         for fast in [true, false] {
             for every in [2, 9] {
                 let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40).hash_seed(seed), fast);
-                lua.exec(&format!("T = {{}} for i = 1, {n} do T[i] = i end"), "=setup").unwrap();
+                lua.exec(format!("T = {{}} for i = 1, {n} do T[i] = i end"), "=setup").unwrap();
                 let held = lua.memory_used();
                 let reads = Arc::new(AtomicUsize::new(0));
                 let r = Arc::clone(&reads);
@@ -1269,7 +1269,7 @@ fn res_table_a_growth_given_up_goes_on_in_place() {
                     }),
                     std::time::Duration::from_secs(3600),
                 )));
-                let f = lua.load(&format!("T[{n} + 1] = 1"), "=grow").unwrap();
+                let f = lua.load(format!("T[{n} + 1] = 1"), "=grow").unwrap();
                 lua.table_slots_staged();
                 let (mut fuel, mut calls, mut made) = (0, 0, 0);
                 loop {
@@ -1293,9 +1293,9 @@ fn res_table_a_growth_given_up_goes_on_in_place() {
                 assert!(calls > 3, "{at}");
                 assert_eq!(made, n as u64, "{at}: slots of the new tail made");
                 lua.set_time_limit(None);
-                let got = lua.exec(&format!("local c, s = 0, 0 for k, v in pairs(T) do c = c + 1 s = s + v end return c, s, #T, T[{n} + 1]"), "=look").unwrap();
+                let got = lua.exec(format!("local c, s = 0, 0 for k, v in pairs(T) do c = c + 1 s = s + v end return c, s, #T, T[{n} + 1]"), "=look").unwrap();
                 let want = lua
-                    .exec(&format!("return {n} + 1, {n} * ({n} + 1) // 2 + 1, {n} + 1, 1"), "=want")
+                    .exec(format!("return {n} + 1, {n} * ({n} + 1) // 2 + 1, {n} + 1, 1"), "=want")
                     .unwrap();
                 assert_eq!(got, want, "{at}: each key once");
                 fuels.push((every, fuel));
@@ -1414,7 +1414,7 @@ fn res_table_growth_measures() {
         for every in [0, 2, 9] {
             for fast in [true, false] {
                 let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40), fast);
-                lua.exec(&format!("T = {{}} for i = 1, {n} do T[i] = i end"), "=setup").unwrap();
+                lua.exec(format!("T = {{}} for i = 1, {n} do T[i] = i end"), "=setup").unwrap();
                 let held = lua.memory_used();
                 let t0 = std::time::Instant::now();
                 lua.gc_trace(Some(Arc::new(move || t0.elapsed())), 1 << 16);
@@ -1428,7 +1428,7 @@ fn res_table_growth_measures() {
                     }),
                     std::time::Duration::from_secs(3600),
                 )));
-                let f = lua.load(&format!("T[{n} + 1] = 1"), "=grow").unwrap();
+                let f = lua.load(format!("T[{n} + 1] = 1"), "=grow").unwrap();
                 let _ = std::fs::write("/proc/self/clear_refs", "5");
                 let rss0 = kib("VmRSS:");
                 let (mut calls, mut peak) = (0, held);
@@ -1481,7 +1481,7 @@ fn lr29f_a_copied_array_part_counts_its_old_buffer() {
             for (room, fits) in [(24usize, false), (40, true)] {
                 let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40).hash_seed(seed), fast);
                 lua.exec(
-                    &format!(
+                    format!(
                         "T = {{}} for i = 1, {n} do T[i] = i end collectgarbage() collectgarbage('stop')"
                     ),
                     "=setup",
@@ -1490,7 +1490,7 @@ fn lr29f_a_copied_array_part_counts_its_old_buffer() {
                 let used = lua.memory_used();
                 lua.set_limits(lua.limits().memory(used + (room << 20)));
                 lua.table_slots_copied();
-                let r = lua.exec(&format!("T[{n} + 1] = 1"), "=grow");
+                let r = lua.exec(format!("T[{n} + 1] = 1"), "=grow");
                 let at = format!("seed {seed} fast {fast}, {room} MiB of room");
                 // (Segmented, nothing is copied and no old buffer is beside a new one.)
                 let fits = fits || cfg!(feature = "segmented-arrays");
@@ -2039,7 +2039,7 @@ fn sec8_f4_a_growth_while_the_collector_marks_is_made_across_calls() {
     ] {
         let fresh = || {
             let mut lua = state(Limits::default().memory(1 << 30).fuel(1 << 40).hash_seed(seed), fast);
-            lua.exec(&format!("T = {{}} for i = 1, 1 << {bits} do T[i] = i end collectgarbage() collectgarbage('step', 1)"), "=setup").unwrap();
+            lua.exec(format!("T = {{}} for i = 1, 1 << {bits} do T[i] = i end collectgarbage() collectgarbage('step', 1)"), "=setup").unwrap();
             let f = lua.load(format!("T[(1 << {bits}) + 1] = 1"), "=add").unwrap();
             (lua, f)
         };

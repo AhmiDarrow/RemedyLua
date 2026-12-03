@@ -63,6 +63,7 @@ fn instructions(start: &str, n: u64, setup: &str, body: &str) -> u64 {
 }
 
 /// Instructions one iteration of `body` (with the loop step) costs, from two runs.
+#[allow(clippy::assertions_on_constants, reason = "checks the build profile on purpose")]
 fn per_iteration(start: &str, setup: &str, body: &str) -> f64 {
     // Counted in the build the benchmarks use: the tests' profile (opt-level 2, debug
     // assertions) allocates the loop's registers differently, and its counts moved by a

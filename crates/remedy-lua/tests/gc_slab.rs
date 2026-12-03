@@ -68,7 +68,7 @@ fn child() {
     // `collectgarbage('count')` counts the live objects only, as C's does: VER-G1).
     lua.register("used_kib", |l, _| Ok(vec![Value::Int((l.memory_used() >> 10) as i64)])).unwrap();
     let h0 = resident().1;
-    lua.exec(&fill_script(&kinds, LIMIT_MIB), "=fill").unwrap();
+    lua.exec(fill_script(&kinds, LIMIT_MIB), "=fill").unwrap();
     let (end_rss, peak) = resident();
     println!(
         "SLAB peak_kib={} end_rss_kib={} counted_kib={} fuel={}",
@@ -145,7 +145,7 @@ fn free_slots_do_not_change_the_pacing() {
             let mut lua = Lua::new(Limits::default().memory(32 << 20).fuel(1 << 34).hash_seed(3), Libs::ALL);
             lua.set_fast_loop(fast);
             lua.exec(
-                &format!(
+                format!(
                     "local t = {{}} for n = 1, 150000 do t[n] = {{}} end keep = {keep} t = nil \
                      collectgarbage() collectgarbage()"
                 ),

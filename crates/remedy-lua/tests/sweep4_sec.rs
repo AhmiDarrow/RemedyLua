@@ -174,9 +174,8 @@ fn sec4_8_atomic_phase_stops_on_the_interrupt() {
             worst = worst.max(end.saturating_duration_since(at));
             lua.interrupt_handle().reset();
             // Sound after an abandoned cycle: every object is there, the ephemerons hold.
-            let out = lua
-                .exec(&format!("assert(count() == {n}) return collectgarbage('count')"), "=check")
-                .unwrap();
+            let out =
+                lua.exec(format!("assert(count() == {n}) return collectgarbage('count')"), "=check").unwrap();
             assert!(!out.is_empty());
         }
         assert!(worst <= Duration::from_millis(30), "fast {fast}: stopped {worst:?} after the interrupt");

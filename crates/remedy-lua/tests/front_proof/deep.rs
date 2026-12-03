@@ -81,7 +81,7 @@ pub fn program(kind: Kind, n: usize) -> (String, String) {
             s.push_str("local x = 3 return ");
             rep(&mut s, "- ", n);
             s.push('x');
-            if n % 2 == 0 { "3" } else { "-3" }.to_owned()
+            if n.is_multiple_of(2) { "3" } else { "-3" }.to_owned()
         }
         Kind::Not => {
             s.push_str("return ");
@@ -93,7 +93,7 @@ pub fn program(kind: Kind, n: usize) -> (String, String) {
             s.push_str("local x = 5 return ");
             rep(&mut s, "~ ", n);
             s.push('x');
-            if n % 2 == 0 { "5" } else { "-6" }.to_owned()
+            if n.is_multiple_of(2) { "5" } else { "-6" }.to_owned()
         }
         Kind::Concat => {
             s.push_str("local a = 'a' return #(a");

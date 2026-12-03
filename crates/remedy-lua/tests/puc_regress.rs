@@ -91,7 +91,7 @@ fn fuel_of(program: &str) -> u64 {
     let mut lua = Lua::new(Limits::default().fuel(FUEL).memory(1 << 30).call_depth(1 << 20), Libs::ALL);
     // (The collector stopped: its cycles mark the deep stack, real work that depends on
     // when they come, not the errors' cost measured here.)
-    lua.exec(&format!("collectgarbage('stop') {program}"), "=fuel").unwrap();
+    lua.exec(format!("collectgarbage('stop') {program}"), "=fuel").unwrap();
     FUEL - lua.fuel_left()
 }
 
