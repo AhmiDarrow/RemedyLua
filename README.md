@@ -131,7 +131,9 @@ churn), with full metering on. Per-benchmark numbers and methodology are in
 
 ## Status
 
-Version **0.4.0**: ready for general testing. The language, standard library, limits and
+Version **0.4.1**: ready for general testing. 0.4.1 is a patch release: it restores the
+fuel charge on errors raised under a chain of failing `__close` handlers (S6-1) and
+builds clean under clippy 1.100. The language, standard library, limits and
 host API are feature-complete and tested against C Lua 5.4.7, including differential
 fuzzing, cargo-fuzz targets and the official PUC-Rio test suite. 0.4.0 adds
 `#[derive(UserData)]`, bare-closure host functions, serde for live tables, the `rlua`

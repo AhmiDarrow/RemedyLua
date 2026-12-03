@@ -1,7 +1,7 @@
 [package]
 name = "remedy-lua-cli"
 description = "The `rlua` command for RemedyLua: type-check .rlua/.lua files with rustc-style diagnostics, run scripts under sandbox limits, and format source."
-version = "0.4.0"
+version = "0.4.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,7 +16,7 @@ name = "rlua"
 path = "src/main.rs"
 
 [dependencies]
-remedy-lua = { path = "../remedy-lua", version = "0.4.0" }
+remedy-lua = { path = "../remedy-lua", version = "0.4.1" }
 
 [lints]
 workspace = true

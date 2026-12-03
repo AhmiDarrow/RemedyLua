@@ -280,7 +280,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remedy-lua"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "criterion",
  "remedy-lua-derive",
@@ -291,14 +291,14 @@ dependencies = [
 
 [[package]]
 name = "remedy-lua-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "remedy-lua",
 ]
 
 [[package]]
 name = "remedy-lua-derive"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-lua-lsp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "remedy-lua",
  "serde_json",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "remedy-lua-oracle"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cc",
 ]
