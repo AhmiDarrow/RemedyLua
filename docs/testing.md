@@ -83,6 +83,12 @@ and the checksummed Lua 5.4.7 sources: `tools/gate.sh ci` (D Dn O L W) on Linux,
 time or need a quiet machine, so shared runners do not run them: run the gate for your tier
 locally as well.
 
+`.github/workflows/timing.yml` runs `tools/gate.sh timing` (T Tn) on Linux every night and
+on demand, so a timing regression on `main` shows up the next day instead of at the next
+local gate. A failure there is rerun alone three times, as above, and the run fails only if
+a rerun does. Shared runners are noisy: a red night is a lead to check on a quiet machine,
+not proof.
+
 ## Test lists
 
 `crates/remedy-lua/tests/timing.list` classifies the tests that read a clock:

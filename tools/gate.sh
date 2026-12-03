@@ -12,6 +12,7 @@
 #   core              heap, gctrace, table, vm, fast, value, number, bytecode, lib.rs,
 #                     stdlib/mod.rs, shardmap, or anything else: D Dn T Tn O L S W
 #   ci [step]...      what CI runs: the steps that do not measure time (default D Dn O L W)
+#   timing            the steps that measure time, alone: T Tn (the nightly workflow)
 #
 # Steps:
 #   D   every test but the [timing] ones, in parallel
@@ -136,6 +137,7 @@ case $TIER in
   stdlib) build all lib; D; T; L ;;
   front) build all oracle lib wasm; D; O; T; L; W ;;
   core) build all oracle lib release wasm; D; Dn; T; Tn; O; L; S; W ;;
+  timing) build all; T; Tn ;;
   ci)
     [ $# -gt 0 ] || set -- D Dn O L W X
     for s in "$@"; do case $s in D | Dn | O | L | W | X) ;; *) echo "gate ci: $s is not a CI step (D Dn O L W X)" >&2; exit 2 ;; esac; done

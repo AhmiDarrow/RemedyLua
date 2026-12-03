@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- An error raised while `__close` handlers fail in a chain above one protected call pays
+  for `on_error`'s scan for that call again (per frame, as the D2 walk does). D2 had
+  dropped the flat charge that used to cover it, which left the S6-1 timing test at ~11x
+  instead of ~0.5x.
+
+### Changed
+
+- Builds clean under clippy 1.100 (`as_chunks` in the string hash and `cstr_len`, test
+  lints). `tools/gate.sh timing` and a nightly workflow run the timing tests (T, Tn).
+
 ## [0.4.0] - 2026-11-29
 
 ### Added
