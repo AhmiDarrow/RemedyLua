@@ -4193,6 +4193,16 @@ impl Lua {
             let found = (min..self.cur.frames.len()).rev().find(|&i| {
                 matches!(self.cur.frames.get(i).map(|f| f.kind), Some(FrameKind::Protected { .. }))
             });
+            // The frames scanned for the protected call, paid at the walk's rate
+            // (`WALK_STEP_WORK` units a step, 16 a fuel). S6-1 again: `charge_error` paid the
+            // whole depth until D2, which covered this scan; without it, a chain of erroring
+            // `__close` above one `pcall` scanned the chain on each error unpaid (11x plain
+            // code per unit of fuel on a 64 KiB stack).
+            let scanned = self.cur.frames.len().saturating_sub(found.unwrap_or(min));
+            if let Err(e) = self.charge((scanned.saturating_mul(WALK_STEP_WORK) / 16) as u64) {
+                self.abort_to(bthread);
+                return Err(e);
+            }
             // S6-7: under a message handler, where this error was raised, unless something
             // catches it (the first, deepest raise of an error that escapes).
             if std::mem::take(&mut first) && self.handler_raise.thread == Some(self.cur_ref) {
