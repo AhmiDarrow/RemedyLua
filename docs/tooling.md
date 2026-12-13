@@ -43,8 +43,9 @@ rlua fmt [--check | --write] <files>...
   terminal unless `NO_COLOR` is set or `--no-color` is given.
 - `run` runs a script in a fresh state with the standard safe libraries plus `print`
   (`Libs::STANDARD`: no `io`, no `require`), under `Limits::default()` changed by the
-  flags: `--fuel` (steps), `--memory` (bytes), `--time-ms` (wall clock). Arguments after
-  `--` are in `arg` (`arg[0]` is the script).
+  flags: `--fuel` (steps), `--memory` (bytes), `--time-ms` (wall clock). As with the
+  `lua` command, `arg[0]` is the script, and the arguments after `--` are in `arg[1]` on
+  and in the chunk's `...`.
 - `fmt` re-indents source with `remedy_lua::format` (four spaces a level; tokens and
   comments kept as written). It prints the result, or rewrites files with `--write`, or
   with `--check` lists files that are not formatted.
@@ -70,9 +71,13 @@ not formatted; `2` bad usage or unreadable files.
 Speaks LSP over stdio: `initialize`, `shutdown`, `exit`; `textDocument/didOpen`,
 `didChange` (full sync) and `didClose`, each followed by `publishDiagnostics`; and
 `textDocument/hover` with the declared or inferred type of the local under the cursor
-in `.rlua` files (globals show `any`; plain `.lua` files have no types, so no hover).
-The dialect follows the file's extension. Hints are appended to each diagnostic's
-message as `help:` lines. Nothing else (completion, go to definition) yet.
+in `.rlua` files (globals show `any`; plain `.lua` files have no types, so no hover);
+and `textDocument/formatting`, which formats the whole document as `rlua fmt` does
+(nothing when it does not parse; the formatter always indents with four spaces, so the
+editor's tab options are not used). The dialect follows the file's extension. Hints are
+appended to each diagnostic's message as `help:` lines. Requests before `initialize` and
+after `shutdown` are answered with errors, as the protocol asks. Nothing else
+(completion, go to definition) yet.
 
 ### Neovim (nvim-lspconfig)
 

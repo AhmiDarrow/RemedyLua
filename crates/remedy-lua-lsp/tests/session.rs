@@ -149,3 +149,69 @@ fn hover_shows_types() {
     assert_eq!(by_id(13)["result"], Value::Null);
     assert_eq!(by_id(14)["error"]["code"], -32601);
 }
+
+#[test]
+fn formatting_replaces_the_document() {
+    let uri = "file:///w/f.lua";
+    let text = "pcall(function()\nprint(\"é\")\nend)\nlocal x = 1";
+    let fmt = |id: u32, uri: &str| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "textDocument/formatting", "params": {
+            "textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}})
+    };
+    let [shutdown, exit] = end();
+    let (r, _) = session(&[
+        init(),
+        open(uri, text),
+        fmt(20, uri),
+        open("file:///w/ok.lua", "do\n    x()\nend\n"),
+        fmt(21, "file:///w/ok.lua"),
+        open("file:///w/bad.lua", "do\nx(\n"),
+        fmt(22, "file:///w/bad.lua"),
+        fmt(23, "file:///w/never-opened.lua"),
+        shutdown,
+        exit,
+    ]);
+    let by_id = |id: u32| r.iter().find(|m| m["id"] == id).cloned().unwrap_or(Value::Null);
+    assert_eq!(r[0]["result"]["capabilities"]["documentFormattingProvider"], true);
+    assert_eq!(
+        by_id(20)["result"],
+        json!([{
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 3, "character": 11}},
+            "newText": "pcall(function()\n    print(\"é\")\nend)\nlocal x = 1",
+        }]),
+        "{r:?}"
+    );
+    assert_eq!(by_id(21)["result"], json!([]), "{r:?}");
+    assert_eq!(by_id(22)["result"], Value::Null, "{r:?}");
+    assert!(by_id(22).get("error").is_none(), "{r:?}");
+    assert_eq!(by_id(23)["result"], Value::Null, "{r:?}");
+}
+
+/// Requests before `initialize` and after `shutdown` are errors, as the protocol says;
+/// notifications before `initialize` are dropped.
+#[test]
+fn lifecycle_errors() {
+    let hover = json!({"jsonrpc": "2.0", "id": 5, "method": "textDocument/hover", "params": {
+        "textDocument": {"uri": "file:///w/a.rlua"}, "position": {"line": 0, "character": 0}}});
+    let [shutdown, exit] = end();
+    let (r, code) = session(&[
+        hover.clone(),
+        open("file:///w/a.rlua", "local x: number = 's'\n"),
+        init(),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"capabilities": {}}}),
+        shutdown,
+        hover,
+        exit,
+    ]);
+    assert_eq!(code, Some(0));
+    assert_eq!(r.len(), 5, "{r:?}");
+    assert_eq!(r[0]["id"], 5);
+    assert_eq!(r[0]["error"]["code"], -32002);
+    assert_eq!(r[1]["id"], 1);
+    assert!(r[1]["result"]["capabilities"].is_object(), "{r:?}");
+    assert_eq!(r[2]["id"], 2);
+    assert_eq!(r[2]["error"]["code"], -32600);
+    assert_eq!(r[3], json!({"jsonrpc": "2.0", "id": 99, "result": null}));
+    assert_eq!(r[4]["id"], 5);
+    assert_eq!(r[4]["error"]["code"], -32600);
+}

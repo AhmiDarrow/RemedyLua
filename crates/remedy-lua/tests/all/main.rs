@@ -15,6 +15,8 @@ mod conformance;
 mod determinism;
 #[path = "../differential.rs"]
 mod differential;
+#[path = "../formatter.rs"]
+mod formatter;
 #[path = "../front_equiv.rs"]
 mod front_equiv;
 #[path = "../front_proof/mod.rs"]
