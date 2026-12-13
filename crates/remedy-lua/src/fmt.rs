@@ -81,6 +81,20 @@ fn multiline_spans(src: &[u8], toks: &[Token]) -> Vec<(bool, bool)> {
     out
 }
 
+/// Whether a `.rlua` `function` keyword between `prev` and `next` is the type `function`
+/// (after `:`, `|` or `->`, or in a type list or alias) rather than a function.
+fn function_type(prev: Option<&Tok>, next: Option<&Tok>) -> bool {
+    match prev {
+        Some(Tok::Colon | Tok::Pipe | Tok::Arrow) => true,
+        // `f(a, function() end)` and `x = function() end` are functions; `(T, function)`,
+        // `{function}` and `type F = function` are types.
+        Some(Tok::Assign | Tok::LParen | Tok::LBrace | Tok::LBracket | Tok::Comma) => {
+            !matches!(next, Some(Tok::LParen))
+        }
+        _ => false,
+    }
+}
+
 /// What Lua skips between tokens on a line.
 const BLANKS: &[char] = &[' ', '\t', '\x0b', '\x0c'];
 
@@ -90,48 +104,79 @@ pub(crate) fn format(source: &str, name: &str, dialect: Dialect) -> Result<Strin
     let toks = Lexer::new(source.as_bytes(), name, dialect).tokens()?;
     let spans = multiline_spans(source.as_bytes(), &toks);
     let lines: Vec<&str> = source.split('\n').collect();
-    // Depth at the start of each line, and whether its first token closes a block.
-    let mut depth_at: Vec<i64> = vec![-1; lines.len() + 1];
-    let mut first_closes: Vec<bool> = vec![false; lines.len() + 1];
-    let mut depth: i64 = 0;
-    let mut last_line = 0u32;
-    for t in &toks {
-        let line = t.pos.line as usize;
-        if t.pos.line != last_line {
-            if let Some(d) = depth_at.get_mut(line) {
-                *d = depth;
+    // Each line's indent level and the level it starts at (lines without tokens: `None`).
+    // The blocks a line opens and leaves open indent the lines after it by one level, not
+    // one level each: `pcall(function()` indents its body once, and `end)` is back out.
+    let mut indent_at: Vec<Option<(usize, usize)>> = vec![None; lines.len() + 1];
+    // The open blocks, each with whether it indents.
+    let mut open: Vec<bool> = Vec::new();
+    let mut level = 0usize;
+    // The fewest blocks open on the current line, and whether its first tokens all close.
+    let (mut low, mut leading) = (0usize, false);
+    let mut line = 0u32;
+    let mut prev: Option<&Tok> = None;
+    for (i, t) in toks.iter().enumerate() {
+        if t.pos.line != line {
+            // The innermost block the line before opened and left open indents, so its
+            // closing keyword leads its line back out (`end)`, `end, 2)`, `}, mt)`).
+            if open.len() > low
+                && let Some(f) = open.last_mut()
+            {
+                *f = true;
+                level += 1;
             }
-            if let Some(f) = first_closes.get_mut(line) {
-                *f = matches!(
-                    t.tok,
-                    Tok::End
-                        | Tok::Until
-                        | Tok::RBrace
-                        | Tok::RParen
-                        | Tok::RBracket
-                        | Tok::Else
-                        | Tok::Elseif
-                );
+            line = t.pos.line;
+            low = open.len();
+            leading = true;
+            if let Some(l) = indent_at.get_mut(line as usize) {
+                *l = Some((level, level));
             }
-            last_line = t.pos.line;
         }
-        match t.tok {
-            Tok::Function | Tok::Do | Tok::Then | Tok::Repeat | Tok::LBrace | Tok::LParen | Tok::LBracket => {
-                depth += 1
+        let closes = matches!(t.tok, Tok::End | Tok::Until | Tok::RBrace | Tok::RParen | Tok::RBracket | Tok::Elseif);
+        if closes {
+            if open.pop() == Some(true) {
+                level -= 1;
             }
-            Tok::End | Tok::Until | Tok::RBrace | Tok::RParen | Tok::RBracket | Tok::Elseif => depth -= 1,
-            Tok::Else => {}
-            _ => {}
+            low = low.min(open.len());
         }
+        if leading {
+            let at = match t.tok {
+                _ if closes => Some(level),
+                // `else` closes and opens again: its own line one level out.
+                Tok::Else => Some(level - usize::from(open.last() == Some(&true))),
+                _ => None,
+            };
+            match (at, indent_at.get_mut(line as usize)) {
+                (Some(at), Some(Some((ind, _)))) => *ind = (*ind).min(at),
+                (None, _) => leading = false,
+                _ => {}
+            }
+        }
+        let opens = match t.tok {
+            Tok::Do | Tok::Then | Tok::Repeat | Tok::LBrace | Tok::LParen | Tok::LBracket => true,
+            // In `.rlua`, `function` is also a type (`local f: function = print`), which
+            // opens nothing.
+            Tok::Function => {
+                dialect != Dialect::RemedyLua || !function_type(prev, toks.get(i + 1).map(|n| &n.tok))
+            }
+            _ => false,
+        };
+        if opens {
+            open.push(false);
+        }
+        prev = Some(&t.tok);
     }
-    // Lines without tokens (comments) take the depth of the next line of code.
+    // Lines without tokens (comments) take the level the next line of code starts at.
     let mut next_known = 0;
-    for d in depth_at.iter_mut().rev() {
-        if *d < 0 {
-            *d = next_known;
-        } else {
-            next_known = *d;
-        }
+    let mut depth_at = vec![0usize; indent_at.len()];
+    for (d, l) in depth_at.iter_mut().zip(&indent_at).rev() {
+        *d = match l {
+            Some((ind, start)) => {
+                next_known = *start;
+                *ind
+            }
+            None => next_known,
+        };
     }
     // The output is bounded like the parse (S6-FRONT-2): four spaces a level on every
     // line made `"do\n" * n .. "end\n" * n` (112 KB at n = 16,000) a 1 GB result.
@@ -166,9 +211,7 @@ pub(crate) fn format(source: &str, name: &str, dialect: Dialect) -> Result<Strin
         if trimmed.is_empty() {
             continue;
         }
-        let d = depth_at.get(lno).copied().unwrap_or(0);
-        let d = if first_closes.get(lno).copied().unwrap_or(false) { d - 1 } else { d };
-        let indent = usize::try_from(d.max(0)).unwrap_or(usize::MAX).saturating_mul(4);
+        let indent = depth_at.get(lno).copied().unwrap_or(0).saturating_mul(4);
         if out.len().saturating_add(indent).saturating_add(trimmed.len()) > room {
             let pos = crate::diag::Pos { line: u32::try_from(lno).unwrap_or(u32::MAX), col: 1 };
             return Err(Diagnostic::error(name, pos, "not enough memory"));

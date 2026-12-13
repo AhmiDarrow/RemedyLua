@@ -43,8 +43,9 @@ rlua fmt [--check | --write] <files>...
   terminal unless `NO_COLOR` is set or `--no-color` is given.
 - `run` runs a script in a fresh state with the standard safe libraries plus `print`
   (`Libs::STANDARD`: no `io`, no `require`), under `Limits::default()` changed by the
-  flags: `--fuel` (steps), `--memory` (bytes), `--time-ms` (wall clock). Arguments after
-  `--` are in `arg` (`arg[0]` is the script).
+  flags: `--fuel` (steps), `--memory` (bytes), `--time-ms` (wall clock). As with the
+  `lua` command, `arg[0]` is the script, and the arguments after `--` are in `arg[1]` on
+  and in the chunk's `...`.
 - `fmt` re-indents source with `remedy_lua::format` (four spaces a level; tokens and
   comments kept as written). It prints the result, or rewrites files with `--write`, or
   with `--check` lists files that are not formatted.

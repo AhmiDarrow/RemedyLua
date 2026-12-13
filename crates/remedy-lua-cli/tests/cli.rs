@@ -104,6 +104,20 @@ fn run_prints_and_exits() {
     assert!(s(&o.stderr).contains("boom.lua:1: boom"), "{}", s(&o.stderr));
 }
 
+/// `arg` was set only when arguments were given, and `...` was always empty: `arg[0]`
+/// failed without arguments, and `local a = ...` got nothing. Both are as the `lua`
+/// command gives them now.
+#[test]
+fn run_gives_arg_and_varargs() {
+    let f = file("args.lua", "print(#arg, arg[0] ~= nil, select('#', ...), ...)\n");
+    let o = rlua(&["run", path(&f)]);
+    assert_eq!(o.status.code(), Some(0), "{}", s(&o.stderr));
+    assert_eq!(s(&o.stdout), "0\ttrue\t0\n");
+    let o = rlua(&["run", path(&f), "--", "a b", "", "\"q\""]);
+    assert_eq!(o.status.code(), Some(0), "{}", s(&o.stderr));
+    assert_eq!(s(&o.stdout), "3\ttrue\t3\ta b\t\t\"q\"\n");
+}
+
 #[test]
 fn run_limits() {
     let f = file("spin.lua", "while true do end\n");
@@ -140,4 +154,14 @@ fn fmt_check_and_write() {
     assert_eq!(rlua(&["fmt", "--write", path(&f)]).status.code(), Some(0));
     assert_eq!(std::fs::read_to_string(&f).unwrap_or_default(), "if x then\n    print(1)\nend\n");
     assert_eq!(rlua(&["fmt", "--check", path(&f)]).status.code(), Some(0));
+}
+
+/// A file `fmt` could not read stopped it there: the files after it were left alone.
+#[test]
+fn fmt_goes_on_past_an_unreadable_file() {
+    let f = file("fmt2.lua", "do\nx()\nend\n");
+    let o = rlua(&["fmt", "--write", "no/such/file.lua", path(&f)]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(s(&o.stderr).contains("cannot read no/such/file.lua"), "{}", s(&o.stderr));
+    assert_eq!(std::fs::read_to_string(&f).unwrap_or_default(), "do\n    x()\nend\n");
 }

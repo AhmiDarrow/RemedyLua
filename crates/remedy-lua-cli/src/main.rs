@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use remedy_lua::{Diagnostic, Error, Libs, Limits, Lua, Severity};
+use remedy_lua::{Diagnostic, Error, Libs, Limits, Lua, Severity, Value};
 
 const USAGE: &str = "\
 rlua - RemedyLua tools
@@ -211,21 +211,14 @@ fn run(args: &[String]) -> Result<u8, String> {
         let start = Instant::now();
         lua.set_time_limit(Some((Arc::new(move || start.elapsed()), t)));
     }
-    if !script_args.is_empty() {
-        // `arg`, as the `lua` command gives it: the script at 0, its arguments from 1.
-        let mut s = String::from("arg = {[0] = ");
-        s.push_str(&lua_str(file));
-        for a in &script_args {
-            s.push_str(", ");
-            s.push_str(&lua_str(a));
-        }
-        s.push('}');
-        if let Err(e) = lua.exec(s, "=arg") {
-            return Err(format!("cannot set arg: {e}"));
-        }
-    }
     // `@name`, as the `lua` command names a file's chunk: messages read `name:line:`.
-    match lua.exec(&src, &format!("@{file}")) {
+    let ran = match lua.load(&src, &format!("@{file}")) {
+        // As the `lua` command does: `arg` holds the script at 0 and its arguments from 1,
+        // and the chunk gets the arguments as `...`.
+        Ok(chunk) => set_arg(&mut lua, file, &script_args).and_then(|args| lua.call(chunk.value(), &args)),
+        Err(e) => Err(e),
+    };
+    match ran {
         Ok(_) => Ok(0),
         Err(Error::Syntax(d)) => {
             // `check` gives the same error with its hints.
@@ -247,21 +240,19 @@ fn run(args: &[String]) -> Result<u8, String> {
     }
 }
 
-/// `s` as a Lua string literal.
-fn lua_str(s: &str) -> String {
-    let mut o = String::from("\"");
-    for b in s.bytes() {
-        match b {
-            b'"' | b'\\' => {
-                o.push('\\');
-                o.push(b as char);
-            }
-            0x20..=0x7e => o.push(b as char),
-            b => o.push_str(&format!("\\{b:03}")),
-        }
+/// Sets the global `arg` to `{[0] = file, args...}`: the arguments as values.
+fn set_arg(lua: &mut Lua, file: &str, args: &[String]) -> Result<Vec<Value>, Error> {
+    let t = lua.create_table()?;
+    let v = lua.create_string(file)?;
+    lua.table_set(t, Value::Int(0), v)?;
+    let mut vals = Vec::with_capacity(args.len());
+    for (i, a) in (1..).zip(args) {
+        let v = lua.create_string(a)?;
+        lua.table_set(t, Value::Int(i), v)?;
+        vals.push(v);
     }
-    o.push('"');
-    o
+    lua.set_global("arg", Value::Table(t))?;
+    Ok(vals)
 }
 
 // ---- fmt ----
@@ -283,9 +274,16 @@ fn fmt(args: &[String]) -> Result<u8, String> {
     if files.is_empty() {
         return Err("fmt needs at least one file".into());
     }
-    let mut code = 0;
+    let (mut code, mut unreadable) = (0, false);
     for f in files {
-        let bytes = read(f)?;
+        let bytes = match read(f) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("rlua: {e}");
+                unreadable = true;
+                continue;
+            }
+        };
         let Ok(src) = String::from_utf8(bytes) else {
             eprintln!("rlua: {f}: not UTF-8, left as is");
             code = FOUND;
@@ -310,5 +308,5 @@ fn fmt(args: &[String]) -> Result<u8, String> {
             Ok(out) => print!("{out}"),
         }
     }
-    Ok(code)
+    Ok(if unreadable { USAGE_ERR } else { code })
 }
