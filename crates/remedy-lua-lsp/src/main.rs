@@ -1,6 +1,7 @@
 //! `rlua-lsp`: a minimal language server for RemedyLua over stdio (JSON-RPC with
 //! `Content-Length` framing). Diagnostics from `remedy_lua::check` on open and change
-//! (full sync), hover from `remedy_lua::type_at`.
+//! (full sync), hover from `remedy_lua::type_at`, whole-document formatting from
+//! `remedy_lua::format`.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -92,6 +93,7 @@ fn send(out: &mut impl Write, v: &Value) {
 #[derive(Default)]
 struct Server {
     docs: HashMap<String, String>,
+    initialized: bool,
     shut_down: bool,
 }
 
@@ -102,15 +104,31 @@ impl Server {
         let id = msg.get("id").cloned();
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let reply = |result: Value| json!({"jsonrpc": "2.0", "id": id.clone(), "result": result});
+        let error = |code: i32, message: String| {
+            vec![json!({"jsonrpc": "2.0", "id": id.clone(), "error": {"code": code, "message": message}})]
+        };
+        // Before `initialize` a request is an error and a notification is dropped; after
+        // `shutdown`, every request is an error (the protocol's lifecycle).
+        if method != "initialize" && !self.initialized {
+            return if id.is_some() { error(-32002, "server not initialized".into()) } else { Vec::new() };
+        }
+        if self.shut_down && id.is_some() {
+            return error(-32600, format!("{method} after shutdown"));
+        }
         match method {
-            "initialize" => vec![reply(json!({
+            "initialize" if self.initialized => error(-32600, "initialize sent twice".into()),
+            "initialize" => {
+                self.initialized = true;
+                vec![reply(json!({
                 "capabilities": {
                     "textDocumentSync": {"openClose": true, "change": 1},
                     "hoverProvider": true,
+                    "documentFormattingProvider": true,
                     "positionEncoding": "utf-16",
                 },
                 "serverInfo": {"name": "rlua-lsp", "version": env!("CARGO_PKG_VERSION")},
-            }))],
+                }))]
+            }
             "shutdown" => {
                 self.shut_down = true;
                 vec![reply(Value::Null)]
@@ -145,8 +163,8 @@ impl Server {
                     "params": {"uri": uri, "diagnostics": []}})]
             }
             "textDocument/hover" => vec![reply(self.hover(&params))],
-            _ if id.is_some() && !method.is_empty() => vec![json!({"jsonrpc": "2.0", "id": id,
-                "error": {"code": -32601, "message": format!("method not found: {method}")}})],
+            "textDocument/formatting" => vec![reply(self.formatting(&params))],
+            _ if id.is_some() && !method.is_empty() => error(-32601, format!("method not found: {method}")),
             _ => Vec::new(),
         }
     }
@@ -154,10 +172,27 @@ impl Server {
     fn publish(&self, uri: &str) -> Value {
         let text = self.docs.get(uri).map_or("", String::as_str);
         let name = chunk_name(uri);
+        let lines = split_lines(text);
         let diags: Vec<Value> =
-            remedy_lua::check(text.as_bytes(), &name).iter().map(|d| to_lsp(d, text)).collect();
+            remedy_lua::check(text.as_bytes(), &name).iter().map(|d| to_lsp(d, &lines)).collect();
         json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
             "params": {"uri": uri, "diagnostics": diags}})
+    }
+
+    /// One edit replacing the whole document with its formatted text: none when it is
+    /// formatted already, `null` when it does not parse (its diagnostics say why).
+    fn formatting(&self, params: &Value) -> Value {
+        let uri = str_at(params, &["textDocument", "uri"]);
+        let Some(text) = self.docs.get(uri) else { return Value::Null };
+        match remedy_lua::format(text, &chunk_name(uri)) {
+            Ok(out) if out == *text => json!([]),
+            Ok(out) => {
+                let last = text.rsplit('\n').next().unwrap_or("");
+                let end = json!({"line": text.matches('\n').count(), "character": utf16_len(last)});
+                json!([{"range": {"start": {"line": 0, "character": 0}, "end": end}, "newText": out}])
+            }
+            Err(_) => Value::Null,
+        }
     }
 
     fn hover(&self, params: &Value) -> Value {
@@ -213,15 +248,24 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Line `n` (from 1) of `text`, without its line break.
-fn line_of(text: &str, n: u32) -> &str {
-    let l = text.split('\n').nth((n as usize).wrapping_sub(1)).unwrap_or("");
-    l.strip_suffix('\r').unwrap_or(l)
+/// The lines of `text`, without their line breaks: split once, so that placing many
+/// diagnostics does not walk the text again for each.
+fn split_lines(text: &str) -> Vec<&str> {
+    text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
+}
+
+/// Line `n` (from 1), or `""` past the end.
+fn line_of<'t>(lines: &[&'t str], n: u32) -> &'t str {
+    lines.get((n as usize).wrapping_sub(1)).copied().unwrap_or("")
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
 }
 
 /// An LSP position (0-based line, UTF-16 character) for byte column `pos` (from 1).
-fn to_lsp_pos(text: &str, pos: Pos) -> Value {
-    let line = line_of(text, pos.line);
+fn to_lsp_pos(lines: &[&str], pos: Pos) -> Value {
+    let line = line_of(lines, pos.line);
     let byte = pos.col.saturating_sub(1) as usize;
     // The characters before the byte, then one unit per byte past the line's end.
     let units: usize = line.char_indices().take_while(|&(i, _)| i < byte).map(|(_, c)| c.len_utf16()).sum();
@@ -232,10 +276,11 @@ fn to_lsp_pos(text: &str, pos: Pos) -> Value {
 /// The byte position for an LSP position, when the line exists.
 fn from_lsp(text: &str, line: u64, ch: u64) -> Option<Pos> {
     let n = u32::try_from(line).ok()?.checked_add(1)?;
-    if text.split('\n').count() < n as usize {
+    let lines = split_lines(text);
+    if lines.len() < n as usize {
         return None;
     }
-    let l = line_of(text, n);
+    let l = line_of(&lines, n);
     let mut units = 0u64;
     let mut byte = l.len();
     for (i, c) in l.char_indices() {
@@ -248,7 +293,7 @@ fn from_lsp(text: &str, line: u64, ch: u64) -> Option<Pos> {
     Some(Pos { line: n, col: u32::try_from(byte).ok()?.checked_add(1)? })
 }
 
-fn to_lsp(d: &Diagnostic, text: &str) -> Value {
+fn to_lsp(d: &Diagnostic, lines: &[&str]) -> Value {
     let severity = match d.severity {
         Severity::Error => 1,
         _ => 2,
@@ -259,7 +304,7 @@ fn to_lsp(d: &Diagnostic, text: &str) -> Value {
         message.push_str(h);
     }
     json!({
-        "range": {"start": to_lsp_pos(text, d.pos), "end": to_lsp_pos(text, d.end.max(d.pos))},
+        "range": {"start": to_lsp_pos(lines, d.pos), "end": to_lsp_pos(lines, d.end.max(d.pos))},
         "severity": severity,
         "source": "rlua",
         "message": message,
@@ -275,7 +320,7 @@ mod tests {
         let text = "local s = \"é😀\" x\n";
         // `x` is at byte 19 (0-based): `é` is 2 bytes / 1 unit, `😀` 4 bytes / 2 units.
         let p = Pos { line: 1, col: 20 };
-        assert_eq!(to_lsp_pos(text, p), json!({"line": 0, "character": 16}));
+        assert_eq!(to_lsp_pos(&split_lines(text), p), json!({"line": 0, "character": 16}));
         assert_eq!(from_lsp(text, 0, 16), Some(p));
         assert_eq!(from_lsp(text, 5, 0), None);
     }

@@ -71,9 +71,13 @@ not formatted; `2` bad usage or unreadable files.
 Speaks LSP over stdio: `initialize`, `shutdown`, `exit`; `textDocument/didOpen`,
 `didChange` (full sync) and `didClose`, each followed by `publishDiagnostics`; and
 `textDocument/hover` with the declared or inferred type of the local under the cursor
-in `.rlua` files (globals show `any`; plain `.lua` files have no types, so no hover).
-The dialect follows the file's extension. Hints are appended to each diagnostic's
-message as `help:` lines. Nothing else (completion, go to definition) yet.
+in `.rlua` files (globals show `any`; plain `.lua` files have no types, so no hover);
+and `textDocument/formatting`, which formats the whole document as `rlua fmt` does
+(nothing when it does not parse; the formatter always indents with four spaces, so the
+editor's tab options are not used). The dialect follows the file's extension. Hints are
+appended to each diagnostic's message as `help:` lines. Requests before `initialize` and
+after `shutdown` are answered with errors, as the protocol asks. Nothing else
+(completion, go to definition) yet.
 
 ### Neovim (nvim-lspconfig)
 
