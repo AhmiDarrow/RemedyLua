@@ -12,7 +12,10 @@ fn fmt(src: &str, name: &str) -> String {
 fn blocks_opened_on_one_line_indent_once() {
     let cases = [
         ("pcall(function()\nprint(1)\nend)\n", "pcall(function()\n    print(1)\nend)\n"),
-        ("table.sort(t, function(a, b)\nreturn a < b\nend)\n", "table.sort(t, function(a, b)\n    return a < b\nend)\n"),
+        (
+            "table.sort(t, function(a, b)\nreturn a < b\nend)\n",
+            "table.sort(t, function(a, b)\n    return a < b\nend)\n",
+        ),
         ("f(function()\nx()\nend, 2)\n", "f(function()\n    x()\nend, 2)\n"),
         (
             "local t = setmetatable({}, {\n__index = function(t, k)\nreturn k\nend,\n})\n",
@@ -36,12 +39,13 @@ fn blocks_opened_on_one_line_indent_once() {
 /// never closed: every line after it was indented one more level.
 #[test]
 fn rlua_function_type_opens_no_block() {
-    let src = "local f: function = print\nlocal g: (function, number) -> function? = nil\ntype F = function\n\
+    let src = "local f: function = print\nlocal g: ((function, number) -> function)? = nil\ntype F = function\n\
                local t: {function} = {}\nlocal function h(cb: function): function\nreturn cb\nend\nprint(f)\n";
-    let want = "local f: function = print\nlocal g: (function, number) -> function? = nil\ntype F = function\n\
+    let want = "local f: function = print\nlocal g: ((function, number) -> function)? = nil\ntype F = function\n\
                 local t: {function} = {}\nlocal function h(cb: function): function\n    return cb\nend\nprint(f)\n";
     assert_eq!(fmt(src, "t.rlua"), want);
-    assert!(remedy_lua::check(want.as_bytes(), "t.rlua").is_empty());
+    let d = remedy_lua::check(want.as_bytes(), "t.rlua");
+    assert!(d.is_empty(), "{d:?}");
     // Functions in the same places are blocks.
     assert_eq!(
         fmt("local f: any = function()\nreturn 1\nend\ng(1, function()\nend)\n", "t.rlua"),

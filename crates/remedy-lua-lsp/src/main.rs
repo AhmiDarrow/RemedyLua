@@ -120,13 +120,13 @@ impl Server {
             "initialize" => {
                 self.initialized = true;
                 vec![reply(json!({
-                "capabilities": {
-                    "textDocumentSync": {"openClose": true, "change": 1},
-                    "hoverProvider": true,
-                    "documentFormattingProvider": true,
-                    "positionEncoding": "utf-16",
-                },
-                "serverInfo": {"name": "rlua-lsp", "version": env!("CARGO_PKG_VERSION")},
+                    "capabilities": {
+                        "textDocumentSync": {"openClose": true, "change": 1},
+                        "hoverProvider": true,
+                        "documentFormattingProvider": true,
+                        "positionEncoding": "utf-16",
+                    },
+                    "serverInfo": {"name": "rlua-lsp", "version": env!("CARGO_PKG_VERSION")},
                 }))]
             }
             "shutdown" => {

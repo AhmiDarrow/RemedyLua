@@ -132,7 +132,8 @@ pub(crate) fn format(source: &str, name: &str, dialect: Dialect) -> Result<Strin
                 *l = Some((level, level));
             }
         }
-        let closes = matches!(t.tok, Tok::End | Tok::Until | Tok::RBrace | Tok::RParen | Tok::RBracket | Tok::Elseif);
+        let closes =
+            matches!(t.tok, Tok::End | Tok::Until | Tok::RBrace | Tok::RParen | Tok::RBracket | Tok::Elseif);
         if closes {
             if open.pop() == Some(true) {
                 level -= 1;
