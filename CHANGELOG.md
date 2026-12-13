@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.4.2] - 2026-12-13
+
+### Fixed
+
+- `format` (and `rlua fmt`): blocks opened on one line indent the lines after it by one
+  level, not one level each, and the line that closes them is back out. `pcall(function()`,
+  `table.sort(t, function(a, b)` and `setmetatable({}, {` bodies were indented twice,
+  with `end)` or `})` left one level in.
+- `format` on `.rlua`: the type `function` (`local f: function = print`, `cb: function`)
+  no longer counts as a block that never closes, which indented every line after it.
+- `rlua run`: `arg` is always set (`arg[0]` is the script), and the script's arguments
+  are also the chunk's `...`, as with the `lua` command. Before, `arg` was nil without
+  arguments and `...` was always empty.
+- `rlua fmt`: a file that cannot be read no longer stops the run; the other files are
+  still formatted, and the exit code is 2.
+
+### Added
+
+- `rlua-lsp`: `textDocument/formatting` formats the whole document as `rlua fmt` does
+  (nothing when it does not parse), so editors can format on save.
+
+### Changed
+
+- `rlua-lsp`: requests before `initialize` and after `shutdown` get the protocol's errors
+  instead of being served, and diagnostics on large files are placed faster.
+
 ## [0.4.1] - 2026-12-02
 
 ### Fixed
